@@ -1,0 +1,39 @@
+# OS・エディター
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# 秘密情報（.env.example だけを追跡する）
+.env
+.env.*
+!.env.example
+
+# Claude Code の個人設定
+.claude/settings.local.json
+.claude/.credentials.json
+
+# ログ
+*.log
+
+# Node・Expo
+node_modules/
+dist/
+web-build/
+.expo/
+expo-env.d.ts
+.metro-health-check*
+*.tsbuildinfo
+
+# Expo が prebuild で作るネイティブのフォルダ（設定は app.json と config plugin に書く）
+/ios
+/android
+
+# 署名の鍵（リポジトリに入れない）
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
