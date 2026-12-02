@@ -1,0 +1,88 @@
+import { buildLut, lookPresets, lutToTexture, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
+import { blurWeight, lookUniforms } from "../src/render/lookShader";
+
+/** GPUの線形補間（画素の中心が整数+0.5）をまねて、LUTの画像を読む */
+function bilinear(tex: LutTexture, x: number, y: number): [number, number, number] {
+  const fx = x - 0.5;
+  const fy = y - 0.5;
+  const x0 = Math.max(0, Math.floor(fx));
+  const y0 = Math.max(0, Math.floor(fy));
+  const x1 = Math.min(tex.width - 1, x0 + 1);
+  const y1 = Math.min(tex.height - 1, y0 + 1);
+  const tx = Math.min(Math.max(fx - x0, 0), 1);
+  const ty = Math.min(Math.max(fy - y0, 0), 1);
+  const px = (xx: number, yy: number, c: number) => tex.pixels[(yy * tex.width + xx) * 4 + c] / 255;
+  return [0, 1, 2].map((c) => {
+    const a = px(x0, y0, c) * (1 - tx) + px(x1, y0, c) * tx;
+    const b = px(x0, y1, c) * (1 - tx) + px(x1, y1, c) * tx;
+    return a * (1 - ty) + b * ty;
+  }) as [number, number, number];
+}
+
+/** lookShaderSource の lookup() と同じ手順 */
+function shaderLookup(tex: LutTexture, [r, g, b]: [number, number, number]): [number, number, number] {
+  const n = tex.size - 1;
+  const bb = b * n;
+  const b0 = Math.floor(bb);
+  const b1 = Math.min(b0 + 1, n);
+  const t = bb - b0;
+  const x = r * n + 0.5;
+  const y = g * n + 0.5;
+  const s0 = bilinear(tex, b0 * tex.size + x, y);
+  const s1 = bilinear(tex, b1 * tex.size + x, y);
+  return [0, 1, 2].map((i) => s0[i] * (1 - t) + s1[i] * t) as [number, number, number];
+}
+
+describe("lutToTexture", () => {
+  it("格子点 (r, g, b) を、画素 (b*size + r, g) に置く", () => {
+    const lut = buildLut(neutralLook, 4);
+    const tex = lutToTexture(lut);
+    expect(tex.width).toBe(16);
+    expect(tex.height).toBe(4);
+    // r=1, g=2, b=3 → 画素 (3*4+1, 2)
+    const i = (2 * tex.width + 3 * 4 + 1) * 4;
+    expect(Array.from(tex.pixels.slice(i, i + 4))).toEqual([85, 170, 255, 255]);
+  });
+
+  it("DOMAIN が0〜1以外のLUTは、受け付けない", () => {
+    const lut = parseCube("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n" + "0 0 0\n".repeat(8));
+    expect(() => lutToTexture(lut)).toThrow();
+  });
+
+  it("シェーダーと同じ読み方で、sampleLut とほぼ同じ色になる", () => {
+    const colors: [number, number, number][] = [
+      [0.1, 0.2, 0.3],
+      [0.9, 0.5, 0.05],
+      [0.47, 0.81, 0.66],
+      [1, 1, 1],
+      [0, 0, 0],
+    ];
+    for (const preset of lookPresets) {
+      const lut = buildLut(preset.params, 33);
+      const tex = lutToTexture(lut);
+      for (const c of colors) {
+        const expected = sampleLut(lut, c);
+        // 8ビットに丸める分の誤差（1/255 ほど）は許す
+        shaderLookup(tex, c).forEach((v, i) => expect(Math.abs(v - expected[i])).toBeLessThan(2 / 255));
+      }
+    }
+  });
+});
+
+describe("lookShader", () => {
+  it("uniform を宣言の順に並べる", () => {
+    expect(
+      lookUniforms({ lutSize: 33, lutStrength: 0.5, hasDepth: true, focusDepth: 0.7, focusRange: 0.1, blurAmount: 0.8 }),
+    ).toEqual([33, 0.5, 1, 0.7, 0.1, 0.8]);
+  });
+
+  it("ピントの幅の中はぼかさず、離れるほどぼかす", () => {
+    const u = { focusDepth: 0.6, focusRange: 0.1, blurAmount: 0.8 };
+    expect(blurWeight(0.6, u)).toBe(0);
+    expect(blurWeight(0.52, u)).toBe(0);
+    expect(blurWeight(0.2, u)).toBeCloseTo(0.8, 6);
+    const near = blurWeight(0.45, u);
+    expect(near).toBeGreaterThan(0);
+    expect(near).toBeLessThan(blurWeight(0.35, u));
+  });
+});
