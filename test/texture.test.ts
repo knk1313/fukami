@@ -1,4 +1,4 @@
-import { buildLut, lookPresets, lutToTexture, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
+import { buildLut, lookPresets, lutToTexture, MAX_TEXTURE_LUT_SIZE, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
 import { blurWeight, lookUniforms } from "../src/render/lookShader";
 
 /** GPUの線形補間（画素の中心が整数+0.5）をまねて、LUTの画像を読む */
@@ -42,6 +42,16 @@ describe("lutToTexture", () => {
     // r=1, g=2, b=3 → 画素 (3*4+1, 2)
     const i = (2 * tex.width + 3 * 4 + 1) * 4;
     expect(Array.from(tex.pixels.slice(i, i + 4))).toEqual([85, 170, 255, 255]);
+  });
+
+  it("細かすぎるLUTは、GPUで読める大きさに読み直す", () => {
+    const lut = buildLut(lookPresets[1].params, 80);
+    const tex = lutToTexture(lut);
+    expect(tex.size).toBe(MAX_TEXTURE_LUT_SIZE);
+    expect(tex.width).toBe(MAX_TEXTURE_LUT_SIZE * MAX_TEXTURE_LUT_SIZE);
+    const c: [number, number, number] = [0.3, 0.6, 0.2];
+    const expected = sampleLut(lut, c);
+    shaderLookup(tex, c).forEach((v, i) => expect(Math.abs(v - expected[i])).toBeLessThan(2 / 255));
   });
 
   it("DOMAIN が0〜1以外のLUTは、受け付けない", () => {

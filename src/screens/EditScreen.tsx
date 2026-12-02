@@ -71,9 +71,10 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
     setParams(preset.params);
   }
 
-  function tweak(patch: Partial<LookParams>) {
+  /** 値を変えて、自分のLUTにする。続けて押しても前の変更を消さないように、前の値から作る */
+  function tweak(update: (p: LookParams) => Partial<LookParams>) {
     setPresetId("custom");
-    setParams((p) => ({ ...p, ...patch }));
+    setParams((p) => ({ ...p, ...update(p) }));
   }
 
   async function save() {
@@ -81,7 +82,8 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
     setSaving(true);
     setMessage(null);
     try {
-      // 書き出しは元の大きさで描くので、少し時間がかかる
+      // 書き出しは元の大きさで描くので、少し時間がかかる。先に「保存中」を描かせてから始める
+      await new Promise((resolve) => requestAnimationFrame(resolve));
       const bytes = renderToJpeg(images, lutImage, uniforms);
       await saveJpegToLibrary(bytes);
       setMessage({ tone: "success", text: "写真に保存しました" });
@@ -172,19 +174,19 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
           <Text variant="caption" tone="muted">
             選んだ写りから値を変えると、自分のLUTになります
           </Text>
-          <Stepper label="露出" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} onChange={(v) => tweak({ exposure: v })} />
-          <Stepper label="色温度" value={params.temperature} min={-1} max={1} step={0.1} onChange={(v) => tweak({ temperature: v })} />
-          <Stepper label="色かぶり" value={params.tint} min={-1} max={1} step={0.1} onChange={(v) => tweak({ tint: v })} />
-          <Stepper label="コントラスト" value={params.contrast} min={-1} max={1} step={0.05} onChange={(v) => tweak({ contrast: v })} />
-          <Stepper label="彩度" value={params.saturation} min={-1} max={1} step={0.1} onChange={(v) => tweak({ saturation: v })} />
-          <Stepper label="フェード" value={params.fade} min={0} max={1} step={0.1} onChange={(v) => tweak({ fade: v })} />
+          <Stepper label="露出" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} onChange={(v) => tweak(() => ({ exposure: v }))} />
+          <Stepper label="色温度" value={params.temperature} min={-1} max={1} step={0.1} onChange={(v) => tweak(() => ({ temperature: v }))} />
+          <Stepper label="色かぶり" value={params.tint} min={-1} max={1} step={0.1} onChange={(v) => tweak(() => ({ tint: v }))} />
+          <Stepper label="コントラスト" value={params.contrast} min={-1} max={1} step={0.05} onChange={(v) => tweak(() => ({ contrast: v }))} />
+          <Stepper label="彩度" value={params.saturation} min={-1} max={1} step={0.1} onChange={(v) => tweak(() => ({ saturation: v }))} />
+          <Stepper label="フェード" value={params.fade} min={0} max={1} step={0.1} onChange={(v) => tweak(() => ({ fade: v }))} />
           <Stepper
             label="暗部の色の強さ"
             value={params.shadows.amount}
             min={0}
             max={1}
             step={0.1}
-            onChange={(v) => tweak({ shadows: { ...params.shadows, amount: v } })}
+            onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, amount: v } }))}
           />
           <Stepper
             label="暗部の色相"
@@ -193,7 +195,7 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
             max={360}
             step={15}
             format={(v) => `${Math.round(v)}°`}
-            onChange={(v) => tweak({ shadows: { ...params.shadows, hue: v } })}
+            onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, hue: v } }))}
           />
           <Stepper
             label="明部の色の強さ"
@@ -201,7 +203,7 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
             min={0}
             max={1}
             step={0.1}
-            onChange={(v) => tweak({ highlights: { ...params.highlights, amount: v } })}
+            onChange={(v) => tweak((p) => ({ highlights: { ...p.highlights, amount: v } }))}
           />
           <Stepper
             label="明部の色相"
@@ -210,7 +212,7 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
             max={360}
             step={15}
             format={(v) => `${Math.round(v)}°`}
-            onChange={(v) => tweak({ highlights: { ...params.highlights, hue: v } })}
+            onChange={(v) => tweak((p) => ({ highlights: { ...p.highlights, hue: v } }))}
           />
         </Stack>
       </ScrollView>

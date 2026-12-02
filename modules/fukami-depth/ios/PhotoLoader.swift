@@ -20,12 +20,19 @@ enum PhotoLoader {
     let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
 
     // 元の大きさのまま、向きだけを画素に反映する
-    let options: [CFString: Any] = [
+    var options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(pixelWidth, pixelHeight, 1),
       kCGImageSourceShouldCacheImmediately: true,
     ]
+    // 大きさの情報がない写真では、縮めないように元の画像から大きさを読む
+    var longSide = max(pixelWidth, pixelHeight)
+    if longSide == 0, let full = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+      longSide = max(full.width, full.height)
+    }
+    if longSide > 0 {
+      options[kCGImageSourceThumbnailMaxPixelSize] = longSide
+    }
     guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
       throw PhotoLoadException(url.lastPathComponent)
     }
@@ -39,7 +46,8 @@ enum PhotoLoader {
       "width": upright.width,
       "height": upright.height,
     ]
-    if let depth = try extractDepth(
+    // 深度が壊れていても、色の変換は当てられるように、写真だけを返す
+    if let depth = try? extractDepth(
       source: source,
       orientation: orientation,
       to: directory.appendingPathComponent("\(id)-depth.png")

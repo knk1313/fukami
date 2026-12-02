@@ -9,7 +9,6 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -35,24 +34,50 @@ class FukamiDepthModule : Module() {
 
   private fun loadUpright(uri: String): Map<String, Any> {
     val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-    val bytes = context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
-      ?: throw PhotoLoadException("写真を読めませんでした: $uri")
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    val source = Uri.parse(uri)
+    fun open() = context.contentResolver.openInputStream(source)
       ?: throw PhotoLoadException("写真を読めませんでした: $uri")
 
-    val orientation = ExifInterface(ByteArrayInputStream(bytes))
-      .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    // ファイル全体をメモリに写さず、まず大きさだけを読む
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open().use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      throw PhotoLoadException("写真を読めませんでした: $uri")
+    }
+    // 大きな写真は、長い辺が MAX_LONG_SIDE 以下になるまで、2の累乗で縮めて読む
+    var sampleSize = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > MAX_LONG_SIDE) {
+      sampleSize *= 2
+    }
+    val decoded = open().use {
+      BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+    } ?: throw PhotoLoadException("写真を読めませんでした: $uri")
+
+    val orientation = open().use {
+      ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }
     val upright = applyOrientation(decoded, orientation)
+    if (upright !== decoded) {
+      decoded.recycle()
+    }
 
-    val dir = File(context.cacheDir, "fukami").apply { mkdirs() }
-    val file = File(dir, "${UUID.randomUUID()}.jpg")
-    FileOutputStream(file).use { upright.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+    try {
+      val dir = File(context.cacheDir, "fukami").apply { mkdirs() }
+      val file = File(dir, "${UUID.randomUUID()}.jpg")
+      FileOutputStream(file).use { upright.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+      return mapOf(
+        "uri" to Uri.fromFile(file).toString(),
+        "width" to upright.width,
+        "height" to upright.height,
+      )
+    } finally {
+      upright.recycle()
+    }
+  }
 
-    return mapOf(
-      "uri" to Uri.fromFile(file).toString(),
-      "width" to upright.width,
-      "height" to upright.height,
-    )
+  companion object {
+    /** 読み込む写真の長い辺の上限。メモリが足りなくならないように、これより大きい写真は縮める */
+    private const val MAX_LONG_SIDE = 4096
   }
 
   /** EXIF の向きを画素に反映する */

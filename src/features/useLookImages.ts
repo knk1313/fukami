@@ -17,17 +17,27 @@ export function useLookImages(photo: LoadedPhoto): LookImagesState {
 
   useEffect(() => {
     let cancelled = false;
+    // この写真のために作った画像。GPUのメモリを早く返すため、写真が変わったら捨てる
+    const made: SkImage[] = [];
+    const release = () => {
+      for (const image of made.splice(0)) image.dispose();
+    };
     const finish = (state: LookImagesState) => {
-      if (!cancelled) setResult({ uri: photo.uri, state });
+      // 作っている途中で写真が変わったときは、作り終えた画像も捨てる
+      if (cancelled) release();
+      else setResult({ uri: photo.uri, state });
     };
     (async () => {
       const image = await loadImage(photo.uri);
+      made.push(image);
       let depth: SkImage | null = null;
       if (photo.depth) {
         // 深度だけ読めなくても、色の変換は当てられるようにする
         depth = await loadImage(photo.depth.uri).catch(() => null);
+        if (depth) made.push(depth);
       }
       const blurred = makeBlurred(image);
+      made.push(blurred);
       const centerDepth = depth ? readDepthAt(depth, image, image.width() / 2, image.height() / 2) : null;
       finish({ status: "ready", images: { photo: image, blurred, depth }, centerDepth });
     })().catch((error: unknown) => {
@@ -35,6 +45,8 @@ export function useLookImages(photo: LoadedPhoto): LookImagesState {
     });
     return () => {
       cancelled = true;
+      // 写真が変わると、この hook は作り直すまで読み込み中を返すので、古い画像はもう描かれない
+      release();
     };
   }, [photo.uri, photo.depth]);
 

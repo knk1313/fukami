@@ -36,7 +36,14 @@ export function parseCube(text: string): Lut3D {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
-    const line = lines[i].replace(/#.*$/, "").trim();
+    const raw = lines[i].trim();
+    // 題名は引用符の中に # を含められるので、注釈を消す前に読む
+    const titleMatch = /^TITLE\s+"(.*)"\s*(#.*)?$/.exec(raw);
+    if (titleMatch) {
+      title = titleMatch[1];
+      continue;
+    }
+    const line = raw.replace(/#.*$/, "").trim();
     if (line === "") continue;
 
     const [keyword, ...rest] = line.split(/\s+/);

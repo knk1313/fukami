@@ -65,3 +65,10 @@ describe("serializeCube", () => {
     }
   });
 });
+
+describe("parseCube の題名", () => {
+  it("引用符の中の # を、注釈として消さない", () => {
+    const lut = parseCube(identity2.replace('TITLE "identity"', 'TITLE "Film #2" # 注釈'));
+    expect(lut.title).toBe("Film #2");
+  });
+});

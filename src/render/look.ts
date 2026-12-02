@@ -52,7 +52,8 @@ export function makeBlurred(photo: SkImage): SkImage {
   const h = Math.max(1, Math.round(photo.height() * BLUR_SCALE));
   const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
   if (!surface) throw new Error("ぼかし用の面を作れませんでした");
-  const sigma = Math.max(photo.width(), photo.height()) * BLUR_SIGMA_RATIO * BLUR_SCALE;
+  // ぼかしの強さは、写真の座標で決める。下の canvas.scale が、縮めた面の大きさに合わせて縮める
+  const sigma = Math.max(photo.width(), photo.height()) * BLUR_SIGMA_RATIO;
   const paint = Skia.Paint();
   paint.setImageFilter(Skia.ImageFilter.MakeBlur(sigma, sigma, TileMode.Clamp, null));
   const canvas = surface.getCanvas();
