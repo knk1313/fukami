@@ -1,0 +1,28 @@
+# 依存パッケージの更新を、週に1回PRで届ける。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # 開発用の依存の小さな更新（minor・patch）は1つのPRにまとめる
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+    ignore:
+      # Expo の SDK に合わせた版を使うので、大きな版上げは SDK を上げるときにまとめて行う
+      - dependency-name: "expo*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "@shopify/react-native-skia"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
