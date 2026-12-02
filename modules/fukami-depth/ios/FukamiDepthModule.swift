@@ -1,0 +1,58 @@
+import AVFoundation
+import ExpoModulesCore
+
+public class FukamiDepthModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("FukamiDepth")
+
+    // 深度を取れる背面のカメラがあるか。目安で、撮れるかの最終の答えは onCameraReady の depthSupported
+    Function("isDepthCaptureSupported") { () -> Bool in
+      return DepthCameraDevices.bestBackCamera()?.supportsDepth ?? false
+    }
+
+    // 写真を、向きを直したJPEGと、深度の画像（あれば）にする
+    AsyncFunction("loadPhotoAsync") { (uri: URL) -> [String: Any] in
+      return try PhotoLoader.load(url: uri, into: try FukamiFiles.directory())
+    }
+
+    View(FukamiDepthCameraView.self) {
+      Events("onCameraReady", "onCameraError")
+
+      AsyncFunction("takePictureAsync") { (view: FukamiDepthCameraView, promise: Promise) in
+        view.takePicture(promise: promise)
+      }
+    }
+  }
+}
+
+/** 書き出すファイルの置き場所（端末のキャッシュ。アプリの外には出さない） */
+enum FukamiFiles {
+  static func directory() throws -> URL {
+    let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    let dir = base.appendingPathComponent("fukami", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  static func newFile(_ ext: String, suffix: String = "") throws -> URL {
+    return try directory().appendingPathComponent("\(UUID().uuidString)\(suffix).\(ext)")
+  }
+}
+
+final class PhotoLoadException: GenericException<String> {
+  override var reason: String {
+    "写真を読めませんでした: \(param)"
+  }
+}
+
+final class CameraNotReadyException: Exception {
+  override var reason: String {
+    "カメラの準備ができていません"
+  }
+}
+
+final class CaptureFailedException: GenericException<String> {
+  override var reason: String {
+    "撮影に失敗しました: \(param)"
+  }
+}
