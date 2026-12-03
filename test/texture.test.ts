@@ -1,5 +1,5 @@
 import { buildLut, lookPresets, lutToTexture, MAX_TEXTURE_LUT_SIZE, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
-import { blurWeight, lookUniforms } from "../src/render/lookShader";
+import { cocRadius, depthScaleFor, depthUnit, lookUniforms, MAX_COC_RATIO, RAW_DEPTH_SCALE } from "../src/render/lookShader";
 
 /** GPUの線形補間（画素の中心が整数+0.5）をまねて、LUTの画像を読む */
 function bilinear(tex: LutTexture, x: number, y: number): [number, number, number] {
@@ -80,19 +80,61 @@ describe("lutToTexture", () => {
 });
 
 describe("lookShader", () => {
+  const frame = { longSide: 4000, depthScale: { scale: 0.9, offset: 0.05 } };
+
   it("uniform を宣言の順に並べる", () => {
-    expect(
-      lookUniforms({ lutSize: 33, lutStrength: 0.5, hasDepth: true, focusDepth: 0.7, focusRange: 0.1, blurAmount: 0.8 }),
-    ).toEqual([33, 0.5, 1, 0.7, 0.1, 0.8]);
+    const values = lookUniforms(
+      { lutSize: 33, lutStrength: 0.5, hasDepth: true, focusDepth: 0.7, focusRange: 0.1, blurAmount: 0.5 },
+      frame,
+    );
+    // 錯乱円の上限は 0.5 × 0.03 × 4000 = 60px、視差の差 0.5 で上限に届く
+    expect(values.slice(0, 5)).toEqual([33, 0.5, 1, 0.7, 0.1]);
+    expect(values[5]).toBeCloseTo(120, 6);
+    expect(values[6]).toBeCloseTo(60, 6);
+    expect(values[7]).toBeGreaterThan(0);
+    expect(values.slice(8)).toEqual([0.9, 0.05]);
   });
 
-  it("ピントの幅の中はぼかさず、離れるほどぼかす", () => {
+  it("ピントの幅の中はぼかさず、離れるほど連続して大きくぼかす", () => {
     const u = { focusDepth: 0.6, focusRange: 0.1, blurAmount: 0.8 };
-    expect(blurWeight(0.6, u)).toBe(0);
-    expect(blurWeight(0.52, u)).toBe(0);
-    expect(blurWeight(0.2, u)).toBeCloseTo(0.8, 6);
-    const near = blurWeight(0.45, u);
-    expect(near).toBeGreaterThan(0);
-    expect(near).toBeLessThan(blurWeight(0.35, u));
+    expect(cocRadius(0.6, u, 4000)).toBe(0);
+    expect(cocRadius(0.52, u, 4000)).toBe(0);
+    // ピントの幅を越えると、視差の差に比例して大きくなる（段がない）
+    const a = cocRadius(0.45, u, 4000);
+    const b = cocRadius(0.4, u, 4000);
+    const c = cocRadius(0.35, u, 4000);
+    expect(a).toBeGreaterThan(0);
+    expect(b - a).toBeCloseTo(c - b, 6);
+    // 手前と奥で、同じ差なら同じ大きさ
+    expect(cocRadius(0.75, u, 4000)).toBeCloseTo(cocRadius(0.45, u, 4000), 6);
+    // 上限で止まる
+    expect(cocRadius(-2, u, 4000)).toBeCloseTo(0.8 * MAX_COC_RATIO * 4000, 6);
+  });
+
+  it("ぼけの大きさは、写真の長い辺とぼけの強さに比例する", () => {
+    const u = { focusDepth: 0.6, focusRange: 0.1, blurAmount: 0.8 };
+    expect(cocRadius(0.2, u, 8000)).toBeCloseTo(cocRadius(0.2, u, 4000) * 2, 6);
+    expect(cocRadius(0.2, { ...u, blurAmount: 0.4 }, 4000)).toBeCloseTo(cocRadius(0.2, u, 4000) / 2, 6);
+    expect(cocRadius(0.2, { ...u, blurAmount: 0 }, 4000)).toBe(0);
+  });
+});
+
+describe("depthScaleFor", () => {
+  it("前後の順だけの深度や、範囲が無い深度は、画像の値をそのまま使う", () => {
+    expect(depthScaleFor(null)).toEqual(RAW_DEPTH_SCALE);
+    expect(depthScaleFor({ accuracy: "relative", min: 0.1, max: 2 })).toEqual(RAW_DEPTH_SCALE);
+    expect(depthScaleFor({ accuracy: "absolute" })).toEqual(RAW_DEPTH_SCALE);
+    expect(depthScaleFor({ accuracy: "absolute", min: 1, max: 1 })).toEqual(RAW_DEPTH_SCALE);
+  });
+
+  it("距離が分かる深度は、視差に戻すので、写真ごとの範囲が違っても同じ距離は同じ値になる", () => {
+    // 1m（視差 1/m = 1）を、範囲の違う2枚の写真で読む
+    const near = depthScaleFor({ accuracy: "absolute", min: 0.5, max: 3 });
+    const far = depthScaleFor({ accuracy: "absolute", min: 0.1, max: 1.5 });
+    const inNear = (1 - 0.5) / (3 - 0.5);
+    const inFar = (1 - 0.1) / (1.5 - 0.1);
+    expect(depthUnit(inNear, near)).toBeCloseTo(depthUnit(inFar, far), 6);
+    // 0.5m（視差 2/m）が 1 に当たる
+    expect(depthUnit(1, depthScaleFor({ accuracy: "absolute", min: 0, max: 2 }))).toBeCloseTo(1, 6);
   });
 });
