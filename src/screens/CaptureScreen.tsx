@@ -1,4 +1,4 @@
-import { Banner, Button, EmptyState, Stack } from "@knk1313/mobile-foundation";
+import { Banner, Button, EmptyState, Stack, Text } from "@knk1313/mobile-foundation";
 import { useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -7,6 +7,7 @@ import FukamiDepth, { DepthCameraView, type DepthCameraViewRef, type LoadedPhoto
 import { Capsule } from "../components/Capsule";
 import { Shutter } from "../components/Shutter";
 import { pickPhoto } from "../features/photo";
+import { useShutterSound } from "../features/settings";
 import { useStageTheme } from "../theme/stage";
 
 export interface CaptureScreenProps {
@@ -15,7 +16,7 @@ export interface CaptureScreenProps {
 
 type CameraState =
   | { status: "starting" }
-  | { status: "ready"; depthSupported: boolean }
+  | { status: "ready"; depthSupported: boolean; soundSuppressible: boolean }
   | { status: "error"; message: string };
 
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
@@ -25,6 +26,7 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shutterSound, setShutterSound] = useShutterSound();
   const hasCamera = Platform.OS === "ios";
 
   async function run(kind: "capture" | "pick", task: () => Promise<LoadedPhoto | null>) {
@@ -47,6 +49,8 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
     });
 
   const pick = () => run("pick", pickPhoto);
+  // 音を消したいのに、iOS が消すのを許さない端末では、鳴ることを先に伝える
+  const soundStaysOn = !shutterSound && camera.status === "ready" && !camera.soundSuppressible;
   const depthLabel =
     camera.status === "ready" ? (camera.depthSupported ? "深度あり" : "深度なし・色の変換だけ") : null;
 
@@ -67,8 +71,13 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
           <DepthCameraView
             ref={cameraRef}
             style={styles.fill}
+            shutterSoundEnabled={shutterSound}
             onCameraReady={({ nativeEvent }) =>
-              setCamera({ status: "ready", depthSupported: nativeEvent.depthSupported })
+              setCamera({
+                status: "ready",
+                depthSupported: nativeEvent.depthSupported,
+                soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
+              })
             }
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
@@ -85,6 +94,13 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
 
       <Stack padding="m" gap="m">
         {camera.status === "error" ? <Banner tone="danger" title={camera.message} /> : null}
+        {soundStaysOn ? (
+          <Banner tone="info" title="この端末では、シャッター音を消せません">
+            <Text variant="small">
+              日本や韓国などの、撮るときに音を鳴らす決まりのある地域の端末と、iOS 18 より前では、iOS が音を鳴らします。
+            </Text>
+          </Banner>
+        ) : null}
         {error ? <Banner tone="danger" title={error} /> : null}
 
         {hasCamera ? (
@@ -95,7 +111,17 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
               </Button>
             </View>
             <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
-            <View style={styles.side} />
+            <View style={[styles.side, styles.end]}>
+              <Button
+                variant="ghost"
+                accessibilityRole="switch"
+                accessibilityLabel="シャッター音"
+                accessibilityState={{ checked: shutterSound }}
+                onPress={() => setShutterSound(!shutterSound)}
+              >
+                {shutterSound ? "音あり" : "音なし"}
+              </Button>
+            </View>
           </View>
         ) : (
           <Button variant="primary" size="lg" onPress={pick} disabled={busy !== null} pending={busy === "pick"} pendingLabel="読み込み中">
@@ -114,4 +140,5 @@ const styles = StyleSheet.create({
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
   controls: { flexDirection: "row", alignItems: "center" },
   side: { flex: 1, alignItems: "flex-start" },
+  end: { alignItems: "flex-end" },
 });
