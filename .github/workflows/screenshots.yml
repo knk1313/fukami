@@ -1,0 +1,128 @@
+name: スクリーンショット
+
+# 画面にかかわる変更の PR で、新しい画面を Playwright で撮って PR にコメントする。
+# 画像は screenshots ブランチ（コードとは別の履歴）の pr-<番号>/<コミット>/ に置く
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "preview/**"
+      - "e2e/**"
+      - "playwright.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".nvmrc"
+      - ".github/workflows/screenshots.yml"
+
+# 画像を screenshots ブランチに置くことと、PR にコメントすることだけを許す
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    # フォークからの PR と Dependabot の PR には書き込みの権限とトークンがないので、撮らない
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 非公開の mobile-foundation を読むために、読むだけのトークンを git に渡す（CI と同じ）
+      - name: mobile-foundation を読むトークンを git に渡す
+        env:
+          MOBILE_FOUNDATION_TOKEN: ${{ secrets.MOBILE_FOUNDATION_TOKEN }}
+        run: |
+          if [ -z "$MOBILE_FOUNDATION_TOKEN" ]; then
+            echo "::error::Secrets に MOBILE_FOUNDATION_TOKEN がありません。mobile-foundation の docs/install.md の「アプリのCI」の手順で登録してください"
+            exit 1
+          fi
+          AUTH_URL="https://x-access-token:${MOBILE_FOUNDATION_TOKEN}@github.com/knk1313/"
+          git config --global url."${AUTH_URL}".insteadOf "https://github.com/knk1313/"
+          git config --global --add url."${AUTH_URL}".insteadOf "ssh://git@github.com/knk1313/"
+          git config --global --add url."${AUTH_URL}".insteadOf "git@github.com:knk1313/"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run screenshot
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: screenshots/*.png
+      - name: 画像を screenshots ブランチに置く
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          DIR="pr-${PR}/${SHA::7}"
+          echo "dir=${DIR}" >> "$GITHUB_OUTPUT"
+          WORK="$(mktemp -d)"
+          # mobile-foundation 用の git の設定を持ち込まない
+          export GIT_CONFIG_GLOBAL=/dev/null
+          cd "$WORK"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # ほかの PR と同時に push してぶつかったときは、取り直して3回までやり直す
+          for attempt in 1 2 3; do
+            if git fetch -q --depth=1 origin screenshots; then
+              git checkout -q -B screenshots FETCH_HEAD
+            else
+              # まだ screenshots ブランチがないときは、コードとつながらない新しい履歴を始める
+              git symbolic-ref HEAD refs/heads/screenshots
+            fi
+            mkdir -p "$DIR"
+            cp "$GITHUB_WORKSPACE"/screenshots/*.png "$DIR"/
+            git add "$DIR"
+            git commit -qm "PR #${PR} のスクリーンショット (${SHA::7})" || exit 0
+            if git push -q origin screenshots; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::screenshots ブランチに push できませんでした"
+          exit 1
+      - name: PR にコメントする
+        uses: actions/github-script@v9
+        env:
+          DIR: ${{ steps.publish.outputs.dir }}
+        with:
+          script: |
+            const marker = "<!-- fukami-screenshots -->";
+            const base = `https://github.com/${context.repo.owner}/${context.repo.repo}/blob/screenshots/${process.env.DIR}`;
+            const shots = [
+              ["撮影", "capture"],
+              ["編集・写り", "edit-look"],
+              ["編集・ぼけ", "edit-blur"],
+              ["編集・調整", "edit-adjust"],
+            ];
+            const head = shots.map(([label]) => `<th>${label}</th>`).join("");
+            const cells = shots
+              .map(([, file]) => `<td><img width="220" src="${base}/${file}.png?raw=true"></td>`)
+              .join("");
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const body = [
+              marker,
+              `### スクリーンショット（${sha}）`,
+              "",
+              `<table><tr>${head}</tr><tr>${cells}</tr></table>`,
+              "",
+              "ブラウザで描いた見本です。写りの LUT とぼけは実機でだけ効きます（preview/ の置き換えを参照）。",
+            ].join("\n");
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const mine = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(marker));
+            if (mine) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

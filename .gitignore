@@ -26,6 +26,11 @@ expo-env.d.ts
 .metro-health-check*
 *.tsbuildinfo
 
+# 画面の見本と、Playwright で撮ったスクリーンショット（npm run screenshot）
+preview-dist/
+screenshots/
+test-results/
+
 # Expo が prebuild で作るネイティブのフォルダ（設定は app.json と config plugin に書く）
 /ios
 /android
