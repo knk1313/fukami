@@ -8,7 +8,8 @@ import { CaptureScreen } from "./screens/CaptureScreen";
 import { EditScreen } from "./screens/EditScreen";
 
 /**
- * 写真が主役の画面なので、端末の設定にかかわらず暗い表示にする（docs/ui.md）。
+ * 写真が主役の画面なので、端末の設定にかかわらず暗い表示にする。
+ * 色のついた面は、主な操作（primary）の1つだけにする。その色に blue を使う（docs/ui.md）。
  * 画面は「撮る」と「仕上げる」の2つだけなので、画面の切り替えの仕組み（Expo Router）はまだ入れない。
  */
 export default function App() {
@@ -16,7 +17,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <ThemeProvider mode="dark">
+      <ThemeProvider mode="dark" accent="blue">
         <StatusBar style="light" />
         {photo ? <EditScreen photo={photo} onBack={() => setPhoto(null)} /> : <CaptureScreen onPhoto={setPhoto} />}
       </ThemeProvider>
