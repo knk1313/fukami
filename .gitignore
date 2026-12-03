@@ -28,6 +28,7 @@ expo-env.d.ts
 
 # Maestro で撮ったスクリーンショット（.maestro/screenshots.yaml）
 screenshots/
+maestro-output/
 
 # Expo が prebuild で作るネイティブのフォルダ（設定は app.json と config plugin に書く）
 /ios
