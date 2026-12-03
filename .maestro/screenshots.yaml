@@ -1,0 +1,41 @@
+# iOS シミュレーターで fukami を開き、撮る画面と仕上げる画面を撮る。
+# 前もって、シミュレーターにアプリを入れ、写真を1枚以上入れておく（.github/workflows/screenshots.yml を参照）。
+# 画像は、maestro を実行したフォルダーの screenshots/ に置く
+appId: com.knk1313.fukami
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- extendedWaitUntil:
+    visible: "写真から選ぶ"
+    timeout: 60000
+# シミュレーターにはカメラがないので、ファインダーの代わりに知らせが出る
+- takeScreenshot: screenshots/capture
+
+# 写真の選び画面（iOS の写真ピッカー）で、どれか1枚を選ぶ
+- tapOn: "写真から選ぶ"
+- extendedWaitUntil:
+    visible: "Photo, .*"
+    timeout: 30000
+- tapOn:
+    text: "Photo, .*"
+    index: 0
+
+# 仕上げる画面。最初は「写り」の面が開いている
+- extendedWaitUntil:
+    visible: "調整"
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: screenshots/edit-look
+
+- tapOn: "ぼけ"
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: screenshots/edit-blur
+
+- tapOn: "調整"
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: screenshots/edit-adjust

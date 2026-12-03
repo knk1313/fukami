@@ -19,8 +19,7 @@
 | 型の検査 | `npm run typecheck` |
 | lint | `npm run lint` |
 | テスト | `npm test` |
-| 画面の見本をブラウザ用に作る | `npm run preview:build`（`preview-dist/index.html`を開く。写りのLUTとぼけは描かない） |
-| スクリーンショットを撮る | `npm run screenshot`（Playwrightで`screenshots/`に撮る。初回は`npx playwright install chromium`が要る） |
+| スクリーンショットを撮る | `maestro test .maestro/screenshots.yaml`（macOSとMaestroが要る。シミュレーターにアプリと写真を入れておく。`screenshots/`に撮る） |
 | iPhoneで動かす | `npm run ios`（Xcodeと実機が要る。深度はシミュレーターでは取れない） |
 | Androidで動かす | `npm run android` |
 
@@ -28,7 +27,7 @@
 
 ## 完了の前に確かめる
 
-「できた」と返答する前に、上の表のテスト・lint・ビルドを実行し、結果を返答に書く。画面を変えたときは、画面を開いて確かめる。画面の見本は`preview/`にあり、`src/`の画面をそのまま使う。新しいネイティブの部品や画面を足したときは、`preview/mocks/`と`e2e/screenshots.spec.ts`も合わせて直す。実行できなかった検査は、実行できなかったと書く。
+「できた」と返答する前に、上の表のテスト・lint・ビルドを実行し、結果を返答に書く。画面を変えたときは、画面を開いて確かめる。画面のボタンの名前や流れを変えたときは、`.maestro/screenshots.yaml`も合わせて直す。実行できなかった検査は、実行できなかったと書く。
 
 PRを出す前に、差分を新しい文脈でレビューする（Claude Codeなら`/code-review`。認証や入力の扱いに触れる変更は`/security-review`も）。同じ指摘が繰り返し出るなら、[REVIEW.md](REVIEW.md)かこのファイルに決まりとして書き足す。
 
