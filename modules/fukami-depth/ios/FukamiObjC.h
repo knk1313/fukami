@@ -8,7 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
  */
 @interface FukamiObjC : NSObject
 
-+ (BOOL)tryBlock:(NS_NOESCAPE void (^)(void))block error:(NSError *_Nullable *_Nullable)error;
++ (BOOL)tryBlock:(NS_NOESCAPE void (^)(void))block
+               error:(NSError *_Nullable *_Nullable)error NS_SWIFT_NAME(tryBlock(_:));
 
 @end
 
