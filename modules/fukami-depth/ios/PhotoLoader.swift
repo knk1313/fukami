@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /**
  写真のファイルを、アプリで扱いやすい形にする。
  - 写真：EXIFの向きを画素に反映したJPEG（向きの情報に頼らずに描けるように）
- - 深度：写真に埋め込まれた視差（なければ深度）を、写真と同じ向きの8ビットの灰色のPNGにする。白いほど近い
+ - 深度：写真と同じ向きの視差の地図。Float32 のファイルと、8ビットの灰色のPNG（白いほど近い）。
+   撮ったときに残した浮動小数の深度があればそれを、なければ写真に埋め込まれた深度を使う（docs/depth.md）
  */
 enum PhotoLoader {
   static func load(url: URL, into directory: URL) throws -> [String: Any] {
@@ -47,11 +48,7 @@ enum PhotoLoader {
       "height": upright.height,
     ]
     // 深度が壊れていても、色の変換は当てられるように、写真だけを返す
-    if let depth = try? extractDepth(
-      source: source,
-      orientation: orientation,
-      to: directory.appendingPathComponent("\(id)-depth.png")
-    ) {
+    if let depth = try? extractDepth(source: source, photoURL: url, orientation: orientation, to: directory, id: id) {
       result["depth"] = depth
     }
     return result
@@ -66,8 +63,10 @@ enum PhotoLoader {
   static func loadRaw(rawURL: URL, processedURL: URL, into directory: URL) throws -> [String: Any] {
     // 現像に失敗しても、大きなRAWと普通の写真がキャッシュに残らないようにする
     defer {
-      removeIfOwned(processedURL, directory: directory)
-      removeIfOwned(rawURL, directory: directory)
+      for url in [processedURL, rawURL] {
+        removeIfOwned(DepthSidecar.url(for: url), directory: directory)
+        removeIfOwned(url, directory: directory)
+      }
     }
     let id = UUID().uuidString
     let photoURL = directory.appendingPathComponent("\(id).jpg")
@@ -87,9 +86,8 @@ enum PhotoLoader {
     ]
     // 深度は普通の写真から取る。普通の写真になければ、RAWに付いていないかも見る。
     // 深度が壊れていても、RAWの写真だけで仕上げられるようにする
-    let depthURL = directory.appendingPathComponent("\(id)-depth.png")
     for url in [processedURL, rawURL] {
-      if let depth = try? extractDepth(fileURL: url, to: depthURL) {
+      if let depth = try? extractDepth(fileURL: url, to: directory, id: id) {
         result["depth"] = depth
         break
       }
@@ -100,118 +98,79 @@ enum PhotoLoader {
 
   /** アプリのキャッシュ（directory）の中のファイルだけを消す。写真のライブラリなど、外のファイルには触らない */
   private static func removeIfOwned(_ url: URL, directory: URL) {
-    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
-    guard url.isFileURL, target.hasPrefix(base) else { return }
+    guard isOwned(url, directory: directory) else { return }
     try? FileManager.default.removeItem(at: url)
   }
 
+  /** url がアプリのキャッシュ（directory）の中のファイルか */
+  private static func isOwned(_ url: URL, directory: URL) -> Bool {
+    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
+    return url.isFileURL && target.hasPrefix(base)
+  }
+
   /** ファイルの向きを読んでから extractDepth を呼ぶ。深度がなければ nil */
-  private static func extractDepth(fileURL: URL, to url: URL) throws -> [String: Any]? {
+  private static func extractDepth(fileURL: URL, to directory: URL, id: String) throws -> [String: Any]? {
     guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
       return nil
     }
     let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
     let orientationValue = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
     let orientation = CGImagePropertyOrientation(rawValue: orientationValue) ?? .up
-    return try extractDepth(source: source, orientation: orientation, to: url)
-  }
-
-  private static func extractDepth(
-    source: CGImageSource,
-    orientation: CGImagePropertyOrientation,
-    to url: URL
-  ) throws -> [String: Any]? {
-    var kind = "disparity"
-    var info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeDisparity) as? [AnyHashable: Any]
-    if info == nil {
-      kind = "depth"
-      info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeDepth) as? [AnyHashable: Any]
-    }
-    guard let info else {
-      return nil
-    }
-
-    var depthData = try AVDepthData(fromDictionaryRepresentation: info)
-    depthData = depthData.applyingExifOrientation(orientation)
-    // 視差（近いほど大きい）にそろえる
-    if depthData.depthDataType != kCVPixelFormatType_DisparityFloat32 {
-      depthData = depthData.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32)
-    }
-
-    guard let gray = normalizedGrayImage(depthData.depthDataMap) else {
-      return nil
-    }
-    try write(gray, to: url, type: UTType.png, quality: nil)
-
-    return [
-      "uri": url.absoluteString,
-      "width": gray.width,
-      "height": gray.height,
-      "source": kind,
-      "quality": depthData.depthDataQuality == .high ? "high" : "low",
-      "accuracy": depthData.depthDataAccuracy == .absolute ? "absolute" : "relative",
-    ]
+    return try extractDepth(source: source, photoURL: fileURL, orientation: orientation, to: directory, id: id)
   }
 
   /**
-   Float32の視差の地図を、0〜255の灰色にする。
-   外れ値で全体が暗くならないように、下と上の1%を切ってから伸ばす。読めない値（NaN）は一番遠い（黒）にする。
+   深度を、写真と同じ向きの視差の地図にして書き出す（DepthMapBuilder）。
+   撮ったときに浮動小数のまま残した深度（DepthSidecar）があればそれを使い、なければ写真に埋め込まれた深度を使う
    */
-  private static func normalizedGrayImage(_ map: CVPixelBuffer) -> CGImage? {
-    CVPixelBufferLockBaseAddress(map, .readOnly)
-    defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
-
-    let width = CVPixelBufferGetWidth(map)
-    let height = CVPixelBufferGetHeight(map)
-    let rowBytes = CVPixelBufferGetBytesPerRow(map)
-    guard let base = CVPixelBufferGetBaseAddress(map), width > 0, height > 0 else {
+  private static func extractDepth(
+    source: CGImageSource,
+    photoURL: URL,
+    orientation: CGImagePropertyOrientation,
+    to directory: URL,
+    id: String
+  ) throws -> [String: Any]? {
+    // 浮動小数の深度は、アプリのキャッシュに撮った写真の隣にだけある
+    let sidecar = isOwned(photoURL, directory: directory) ? DepthSidecar.read(for: photoURL) : nil
+    guard let disparity = sidecar ?? embeddedDisparity(source) else {
       return nil
     }
-
-    var values = [Float](repeating: .nan, count: width * height)
-    for y in 0..<height {
-      let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: Float32.self)
-      for x in 0..<width {
-        values[y * width + x] = row[x]
-      }
+    // 輪郭の手がかりにする写真。向きを直し、書き出す地図の大きさまで縮める
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+    let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+    let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+    var longSide = DepthMapBuilder.targetLongSide(photoWidth: pixelWidth, photoHeight: pixelHeight)
+    if longSide == 0 {
+      longSide = DepthMapBuilder.maxLongSide
     }
-    let finite = values.filter { $0.isFinite }.sorted()
-    guard !finite.isEmpty else {
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: longSide,
+    ]
+    guard let guide = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
       return nil
     }
-    let low = finite[Int(Float(finite.count - 1) * 0.01)]
-    let high = finite[Int(Float(finite.count - 1) * 0.99)]
-    let span = max(high - low, 1e-6)
+    return try DepthMapBuilder.write(
+      disparity,
+      stored: sidecar != nil ? "float" : "embedded",
+      orientation: orientation,
+      guide: guide,
+      pngURL: directory.appendingPathComponent("\(id)-depth.png"),
+      floatURL: directory.appendingPathComponent("\(id)-depth.f32")
+    )
+  }
 
-    var bytes = [UInt8](repeating: 0, count: width * height)
-    for i in 0..<values.count {
-      let v = values[i]
-      guard v.isFinite else { continue }
-      let t = min(max((v - low) / span, 0), 1)
-      bytes[i] = UInt8((t * 255).rounded())
-    }
-
-    let colorSpace = CGColorSpaceCreateDeviceGray()
-    guard
-      let provider = CGDataProvider(data: Data(bytes) as CFData),
-      let image = CGImage(
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bitsPerPixel: 8,
-        bytesPerRow: width,
-        space: colorSpace,
-        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-        provider: provider,
-        decode: nil,
-        shouldInterpolate: false,
-        intent: .defaultIntent
-      )
-    else {
+  /** 写真に埋め込まれた視差（なければ深度）。向きは写真の画素のまま */
+  private static func embeddedDisparity(_ source: CGImageSource) -> DepthMapBuilder.Disparity? {
+    let info =
+      CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeDisparity) as? [AnyHashable: Any]
+      ?? CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeDepth) as? [AnyHashable: Any]
+    guard let info, let depthData = try? AVDepthData(fromDictionaryRepresentation: info) else {
       return nil
     }
-    return image
+    return DepthMapBuilder.Disparity.from(depthData)
   }
 
   private static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double?) throws {
