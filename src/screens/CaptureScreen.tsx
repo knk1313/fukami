@@ -3,7 +3,12 @@ import { useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import FukamiDepth, { DepthCameraView, type DepthCameraViewRef, type LoadedPhoto } from "../../modules/fukami-depth";
+import FukamiDepth, {
+  DepthCameraView,
+  type DepthCameraViewRef,
+  type LoadedPhoto,
+  type RawFormat,
+} from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
 import { Shutter } from "../components/Shutter";
 import { pickPhoto } from "../features/photo";
@@ -16,8 +21,14 @@ export interface CaptureScreenProps {
 
 type CameraState =
   | { status: "starting" }
-  | { status: "ready"; depthSupported: boolean; soundSuppressible: boolean }
+  | { status: "ready"; depthSupported: boolean; soundSuppressible: boolean; rawFormat: RawFormat }
   | { status: "error"; message: string };
+
+const RAW_LABELS: Record<RawFormat, string> = {
+  proraw: "ProRAW",
+  bayer: "RAW",
+  none: "RAWなし",
+};
 
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
 export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
@@ -27,6 +38,8 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shutterSound, setShutterSound] = useShutterSound();
+  // RAWで撮れなかったときの理由（以後は普通の写真で撮る）。撮れたときは null
+  const [rawSkipped, setRawSkipped] = useState<string | null>(null);
   const hasCamera = Platform.OS === "ios";
 
   async function run(kind: "capture" | "pick", task: () => Promise<LoadedPhoto | null>) {
@@ -45,14 +58,24 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   const capture = () =>
     run("capture", async () => {
       const shot = await cameraRef.current?.takePictureAsync();
-      return shot ? FukamiDepth.loadPhotoAsync(shot.uri) : null;
+      if (!shot) return null;
+      setRawSkipped(shot.rawSkipped ? (shot.rawSkippedReason ?? "理由は分かりません") : null);
+      // RAWで撮れたときは、RAWを現像した写真を元にし、普通の写真からは深度だけを取る（docs/raw.md）
+      return shot.rawUri
+        ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri)
+        : FukamiDepth.loadPhotoAsync(shot.uri);
     });
 
   const pick = () => run("pick", pickPhoto);
   // 音を消したいのに、iOS が消すのを許さない端末では、鳴ることを先に伝える
   const soundStaysOn = !shutterSound && camera.status === "ready" && !camera.soundSuppressible;
+  // 写真の元（RAWの形式）と、深度の有無。RAWで撮れなかった後は「RAWなし」にする
   const depthLabel =
-    camera.status === "ready" ? (camera.depthSupported ? "深度あり" : "深度なし・色の変換だけ") : null;
+    camera.status === "ready"
+      ? `${RAW_LABELS[rawSkipped === null ? camera.rawFormat : "none"]}・${
+          camera.depthSupported ? "深度あり" : "深度なし・色の変換だけ"
+        }`
+      : null;
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.stage.background }]}>
@@ -77,6 +100,7 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
                 status: "ready",
                 depthSupported: nativeEvent.depthSupported,
                 soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
+                rawFormat: nativeEvent.rawFormat,
               })
             }
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
@@ -99,6 +123,11 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
             <Text variant="small">
               日本や韓国などの、撮るときに音を鳴らす決まりのある地域の端末と、iOS 18 より前では、iOS が音を鳴らします。
             </Text>
+          </Banner>
+        ) : null}
+        {rawSkipped !== null ? (
+          <Banner tone="info" title="この機種では、深度を残したままRAWで撮れませんでした">
+            <Text variant="small">深度を残すために、iPhoneが仕上げた写真を元にしています（{rawSkipped}）。</Text>
           </Banner>
         ) : null}
         {error ? <Banner tone="danger" title={error} /> : null}

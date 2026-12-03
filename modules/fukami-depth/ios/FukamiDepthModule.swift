@@ -15,6 +15,11 @@ public class FukamiDepthModule: Module {
       return try PhotoLoader.load(url: uri, into: try FukamiFiles.directory())
     }
 
+    // RAWを現像した写真と、同時に撮った普通の写真の深度（あれば）にする。普通の写真とRAWは、終わったら消す
+    AsyncFunction("loadRawPhotoAsync") { (rawUri: URL, processedUri: URL) -> [String: Any] in
+      return try PhotoLoader.loadRaw(rawURL: rawUri, processedURL: processedUri, into: try FukamiFiles.directory())
+    }
+
     View(FukamiDepthCameraView.self) {
       Events("onCameraReady", "onCameraError")
 
