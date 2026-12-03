@@ -95,31 +95,47 @@ enum DepthMapBuilder {
     else {
       return nil
     }
-    var values = [Float](repeating: 0, count: width * height)
+    // 1チャンネルの形式で描けない端末があっても困らないように、4チャンネルで描いて R だけを使う
+    var rgba = [Float](repeating: 0, count: width * height * 4)
     let context = CIContext(options: [
       .workingColorSpace: NSNull(),
       .outputColorSpace: NSNull(),
       .workingFormat: NSNumber(value: CIFormat.RGBAf.rawValue),
     ])
-    values.withUnsafeMutableBytes { buffer in
+    rgba.withUnsafeMutableBytes { buffer in
       context.render(
         upsampled,
         toBitmap: buffer.baseAddress!,
-        rowBytes: width * MemoryLayout<Float>.size,
+        rowBytes: width * 4 * MemoryLayout<Float>.size,
         bounds: CGRect(x: 0, y: 0, width: width, height: height),
-        format: .Rf,
+        format: .RGBAf,
         colorSpace: nil
       )
     }
+    var values = [Float](repeating: 0, count: width * height)
+    var drawnLow = Float.infinity
+    var drawnHigh = -Float.infinity
     for i in 0..<values.count {
-      values[i] = lowest + values[i] * span
+      let t = rgba[i * 4]
+      drawnLow = min(drawnLow, t)
+      drawnHigh = max(drawnHigh, t)
+      values[i] = lowest + t * span
+    }
+    // 元に濃淡があるのに平らになったら、描けていない。平らな深度を「深度あり」として返さない
+    if highest - lowest > 1e-6, !(drawnHigh > drawnLow) {
+      return nil
     }
 
-    try writeFloat(values, to: floatURL)
     guard let gray = grayImage(values, width: width, height: height, low: low, high: high) else {
       return nil
     }
     try writePNG(gray, to: pngURL)
+    do {
+      try writeFloat(values, to: floatURL)
+    } catch {
+      try? FileManager.default.removeItem(at: pngURL)
+      throw error
+    }
 
     return [
       "uri": pngURL.absoluteString,
@@ -265,7 +281,10 @@ enum DepthSidecar {
     }
     let width = Int(readUInt32(bytes, at: 4))
     let height = Int(readUInt32(bytes, at: 8))
-    guard width > 0, height > 0, bytes.count == headerSize + width * height * 4 else {
+    // 壊れたファイルで、かけ算があふれて止まらないように、大きさの上限を先に見る
+    guard width > 0, height > 0, width <= 16384, height <= 16384,
+      bytes.count == headerSize + width * height * 4
+    else {
       return nil
     }
     var values = [Float](repeating: .nan, count: width * height)

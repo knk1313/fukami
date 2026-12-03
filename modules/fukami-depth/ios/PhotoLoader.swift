@@ -51,6 +51,8 @@ enum PhotoLoader {
     if let depth = try? extractDepth(source: source, photoURL: url, orientation: orientation, to: directory, id: id) {
       result["depth"] = depth
     }
+    // 撮ったときに残した浮動小数の深度は、書き出したら要らないので、キャッシュに溜めない
+    removeIfOwned(DepthSidecar.url(for: url), directory: directory)
     return result
   }
 
