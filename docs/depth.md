@@ -14,7 +14,7 @@ ARKitは使いません。ARKitの深度は256×192と小さく、動いてい�
 
 ## 書き出す深度の形式
 
-`LoadedPhoto.depth`（`modules/fukami-depth/src/FukamiDepth.types.ts`の`DepthMap`）に入ります。ぼけのシェーダーは、この形式を前提にします。
+`LoadedPhoto.depth`（`modules/fukami-depth/src/FukamiDepth.types.ts`の`DepthMap`）に入ります。ぼけのシェーダーは、この形式を前提にします。今のシェーダーは`uri`のPNGを読み、`accuracy`が`absolute`なら`min`と`max`で視差に戻します（`src/render/lookShader.ts`の`depthScaleFor`）。
 
 | 項目 | 中身 |
 | --- | --- |
