@@ -1,0 +1,38 @@
+import AVFoundation
+
+/** 深度を取るのに使う背面のカメラを選ぶ */
+enum DepthCameraDevices {
+  struct Choice {
+    let device: AVCaptureDevice
+    let supportsDepth: Bool
+  }
+
+  /** 好ましい順。LiDAR、広角＋超広角、広角＋望遠、3眼。どれもなければ、深度なしの広角 */
+  static let preferredTypes: [AVCaptureDevice.DeviceType] = [
+    .builtInLiDARDepthCamera,
+    .builtInDualWideCamera,
+    .builtInDualCamera,
+    .builtInTripleCamera,
+  ]
+
+  static func bestBackCamera() -> Choice? {
+    let session = AVCaptureDevice.DiscoverySession(
+      deviceTypes: preferredTypes + [.builtInWideAngleCamera],
+      mediaType: .video,
+      position: .back
+    )
+    for type in preferredTypes {
+      if let device = session.devices.first(where: { $0.deviceType == type }), hasDepthFormat(device) {
+        return Choice(device: device, supportsDepth: true)
+      }
+    }
+    if let wide = session.devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) {
+      return Choice(device: wide, supportsDepth: false)
+    }
+    return nil
+  }
+
+  private static func hasDepthFormat(_ device: AVCaptureDevice) -> Bool {
+    return device.formats.contains { !$0.supportedDepthDataFormats.isEmpty }
+  }
+}

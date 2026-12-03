@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# ワークフローの権限は、コードを読むことだけにする（リポジトリの既定が変わっても広がらないように）
+permissions:
+  contents: read
+
+# PR に続けて push したときは、前の実行を止める。main への push は止めずに最後まで確かめる
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # checkout が残す GITHUB_TOKEN の認証は、ほかのリポジトリを読むときにも使われ、mobile-foundation が見えなくなる。残さない
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # 非公開の mobile-foundation を読むために、読むだけのトークンを git に渡す
+      # （作り方は mobile-foundation の docs/install.md の「アプリのCI」）
+      - name: mobile-foundation を読むトークンを git に渡す
+        env:
+          MOBILE_FOUNDATION_TOKEN: ${{ secrets.MOBILE_FOUNDATION_TOKEN }}
+        run: |
+          if [ -z "$MOBILE_FOUNDATION_TOKEN" ]; then
+            echo "::error::Secrets に MOBILE_FOUNDATION_TOKEN がありません。mobile-foundation の docs/install.md の「アプリのCI」の手順で登録してください"
+            exit 1
+          fi
+          AUTH_URL="https://x-access-token:${MOBILE_FOUNDATION_TOKEN}@github.com/knk1313/"
+          git config --global url."${AUTH_URL}".insteadOf "https://github.com/knk1313/"
+          git config --global --add url."${AUTH_URL}".insteadOf "ssh://git@github.com/knk1313/"
+          git config --global --add url."${AUTH_URL}".insteadOf "git@github.com:knk1313/"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test

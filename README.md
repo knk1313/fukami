@@ -3,3 +3,38 @@
 スマホで撮った写真を、フィルムや特定のカメラの写りに近づけるカメラアプリです。端末が取る深度（被写体までの距離）でぼけ方を再現し、自分で作ったLUT（色の変換表）を写真に当てます。
 
 3本の自作アプリで共通の決まりと部品は、[knk1313/mobile-foundation](https://github.com/knk1313/mobile-foundation)にあります。
+
+## 今できること
+
+試作の段階です。iPhoneで深度つきの写真を撮るか、写真のライブラリから選ぶと、次の2つを当てて保存できます。
+
+- 深度のぼけ：写真を触った場所の深度にピントを合わせ、離れた所をぼかす
+- 色の変換：用意した写り（やわらかいネガ、冷たいリバーサル、白黒）を選ぶか、露出や色温度などを動かして自分のLUTを作る
+
+Androidは、写真を選んで色を変えるところまでです。深度の取得とカメラは、まだありません。実機で確かめたことと、まだ確かめていないことは[docs/prototype.md](docs/prototype.md)にまとめています。
+
+## 動かし方
+
+Node.jsの版は`.nvmrc`に合わせます。依存の`@knk1313/mobile-foundation`は非公開のリポジトリにあるため、GitHubにログインしたgitで入れます。
+
+```sh
+npm install
+npm run ios
+```
+
+深度はシミュレーターでは取れないので、iPhoneの実機で動かします。配り方（無料のApple IDで入れる手順）は、mobile-foundationの`docs/distribution.md`に従います。
+
+コマンドの一覧は[AGENTS.md](AGENTS.md)にあります。
+
+## 構成
+
+| パス | 中身 |
+| --- | --- |
+| `src/screens/` | 撮る画面と、仕上げる画面 |
+| `src/lut/` | LUTの読み書き（`.cube`）、自分で作るための計算、用意した写り |
+| `src/render/` | 写真にぼけとLUTを当てるシェーダーと、書き出し |
+| `modules/fukami-depth/` | 深度を取るネイティブのモジュール（iOSはSwift、AndroidはKotlin） |
+| `test/` | LUTとシェーダーの計算のテスト |
+| `docs/` | 画面の決まりのうちfukamiで変えた所と、試作で確かめたこと |
+
+CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。

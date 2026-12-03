@@ -13,7 +13,16 @@
 
 ## コマンド
 
-まだない。アプリの雛形を入れるときに、依存のインストール・型の検査・lint・テストのコマンドを表にして書く。
+| 目的 | コマンド |
+| --- | --- |
+| 依存のインストール | `npm install`（非公開の`mobile-foundation`を読むため、GitHubにログイン済みのgitが要る） |
+| 型の検査 | `npm run typecheck` |
+| lint | `npm run lint` |
+| テスト | `npm test` |
+| iPhoneで動かす | `npm run ios`（Xcodeと実機が要る。深度はシミュレーターでは取れない） |
+| Androidで動かす | `npm run android` |
+
+`ios/`と`android/`は`expo prebuild`で作るので、リポジトリに入れない。ネイティブのコードは`modules/fukami-depth/`に書く。
 
 ## 完了の前に確かめる
 

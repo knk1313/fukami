@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "fukami",
+    "slug": "fukami",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.knk1313.fukami"
+    },
+    "android": {
+      "package": "com.knk1313.fukami",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "深度の入った写真を選んで、仕上げるために使います。写真は端末の外に送りません。",
+          "cameraPermission": "深度つきの写真を撮るために使います。写真は端末の外に送りません。",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "深度の入った写真を選んで、仕上げるために使います。写真は端末の外に送りません。",
+          "savePhotosPermission": "仕上げた写真を、写真に新しく保存するために使います。元の写真は書き換えません。",
+          "granularPermissions": ["photo"]
+        }
+      ]
+    ]
+  }
+}
