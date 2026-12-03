@@ -18,7 +18,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # checkout が残す GITHUB_TOKEN の認証は、ほかのリポジトリを読むときにも使われ、mobile-foundation が見えなくなる。残さない
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
