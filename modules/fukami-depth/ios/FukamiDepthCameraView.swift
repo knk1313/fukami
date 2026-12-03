@@ -33,6 +33,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   /** 撮影中の1枚。RAWと普通の写真は別々に届くので、両方が届くまで持っておく */
   private final class PendingCapture {
     let promise: Promise
+    /** RAWも頼んだ撮影か */
+    let usedRaw: Bool
     /** RAWで撮れるカメラなのに、RAWで撮れずに普通の写真だけで撮ったときの理由 */
     let rawSkipped: String?
     var processedURL: URL?
@@ -40,8 +42,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     var hasDepth = false
     var failure: String?
 
-    init(promise: Promise, rawSkipped: String?) {
+    init(promise: Promise, usedRaw: Bool, rawSkipped: String?) {
       self.promise = promise
+      self.usedRaw = usedRaw
       self.rawSkipped = rawSkipped
     }
 
@@ -197,6 +200,12 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       }
     } catch {
       chosen = nil
+      // 途中で止まっても、ProRAW が有効のまま残って深度を出せなくならないようにする
+      try? FukamiObjC.tryBlock {
+        if self.photoOutput.isAppleProRAWEnabled {
+          self.photoOutput.isAppleProRAWEnabled = false
+        }
+      }
     }
     raw = chosen
     depthEnabled = photoOutput.isDepthDataDeliverySupported
@@ -217,8 +226,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         guard let failure = self.capture(promise: promise, raw: raw.format, rawSkipped: nil) else {
           return
         }
-        // RAWを受け付けない組み合わせだった（深度と一緒など）。深度を優先して、以後は普通の写真だけで撮る
-        self.rawFailure = failure
+        self.retryWithoutRaw(promise: promise, rawFailure: failure)
+        return
       }
       let rawSkipped = self.raw != nil ? self.rawFailure : nil
       if let failure = self.capture(promise: promise, raw: nil, rawSkipped: rawSkipped) {
@@ -228,14 +237,28 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   }
 
   /**
+   sessionQueue の上で呼ぶ。RAWも頼んだ撮影が失敗したので、RAWなしで撮り直す。
+   撮り直せたときだけ、RAWを受け付けない組み合わせ（深度と一緒など）だったとみなし、以後は深度を優先して普通の写真だけで撮る。
+   撮り直しも失敗したら、RAWのせいではないので、RAWはやめずに失敗を返す
+   */
+  private func retryWithoutRaw(promise: Promise, rawFailure: String) {
+    if let failure = capture(promise: promise, raw: nil, rawSkipped: rawFailure) {
+      promise.reject(CaptureFailedException(failure))
+      return
+    }
+    self.rawFailure = rawFailure
+  }
+
+  /**
    sessionQueue の上で呼ぶ。撮り始められたら nil。
    組み合わせられない設定で AVFoundation が例外を投げたときはその理由を返し、promise には触らない
    */
   private func capture(promise: Promise, raw: OSType?, rawSkipped: String?) -> String? {
-    let processedFormat: [String: Any]? =
-      photoOutput.availablePhotoCodecTypes.contains(.jpeg)
-      // Skia で確実に読めるように JPEG にする。深度は JPEG にも埋め込まれる
-      ? [AVVideoCodecKey: AVVideoCodecType.jpeg] : nil
+    // Skia で確実に読めるように JPEG にする。深度は JPEG にも埋め込まれる。
+    // RAWと一緒に撮るときは、普通の写真が必ず届くように、JPEG がなければ使える形式を頼む
+    let codec: AVVideoCodecType? =
+      photoOutput.availablePhotoCodecTypes.contains(.jpeg) ? .jpeg : photoOutput.availablePhotoCodecTypes.first
+    let processedFormat: [String: Any]? = codec.map { [AVVideoCodecKey: $0] as [String: Any] }
     var id: Int64?
     do {
       try FukamiObjC.tryBlock {
@@ -243,7 +266,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         if let raw {
           // RAW（DNG）と普通の写真を1回で一緒に撮る。普通の写真は深度を取るためだけに使う
           made = AVCapturePhotoSettings(rawPixelFormatType: raw, processedFormat: processedFormat)
-        } else if let processedFormat {
+        } else if codec == .jpeg, let processedFormat {
           made = AVCapturePhotoSettings(format: processedFormat)
         } else {
           made = AVCapturePhotoSettings()
@@ -260,7 +283,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
           made.isShutterSoundSuppressionEnabled = true
         }
         id = made.uniqueID
-        self.pending[made.uniqueID] = PendingCapture(promise: promise, rawSkipped: rawSkipped)
+        self.pending[made.uniqueID] = PendingCapture(promise: promise, usedRaw: raw != nil, rawSkipped: rawSkipped)
         self.photoOutput.capturePhoto(with: made, delegate: self)
       }
     } catch {
@@ -311,10 +334,15 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   ) {
     let id = resolvedSettings.uniqueID
     sessionQueue.async { [weak self] in
-      guard let capture = self?.pending.removeValue(forKey: id) else { return }
+      guard let self, let capture = self.pending.removeValue(forKey: id) else { return }
       if let failure = error?.localizedDescription ?? capture.failure {
         capture.removeFiles()
-        capture.promise.reject(CaptureFailedException(failure))
+        if capture.usedRaw {
+          // 撮り始めた後で、RAWと一緒には撮れないと分かることもある。RAWなしで撮り直す
+          self.retryWithoutRaw(promise: capture.promise, rawFailure: failure)
+        } else {
+          capture.promise.reject(CaptureFailedException(failure))
+        }
         return
       }
       guard let processedURL = capture.processedURL else {

@@ -95,14 +95,16 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
             ref={cameraRef}
             style={styles.fill}
             shutterSoundEnabled={shutterSound}
-            onCameraReady={({ nativeEvent }) =>
+            onCameraReady={({ nativeEvent }) => {
+              // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
+              setRawSkipped(null);
               setCamera({
                 status: "ready",
                 depthSupported: nativeEvent.depthSupported,
                 soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
                 rawFormat: nativeEvent.rawFormat,
-              })
-            }
+              });
+            }}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
         ) : (

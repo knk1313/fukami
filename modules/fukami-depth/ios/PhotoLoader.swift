@@ -64,9 +64,20 @@ enum PhotoLoader {
    普通の写真は深度を取るためだけに使い、終わったらRAWと一緒に消す（写真の元はRAWだけにする）
    */
   static func loadRaw(rawURL: URL, processedURL: URL, into directory: URL) throws -> [String: Any] {
+    // 現像に失敗しても、大きなRAWと普通の写真がキャッシュに残らないようにする
+    defer {
+      removeIfOwned(processedURL, directory: directory)
+      removeIfOwned(rawURL, directory: directory)
+    }
     let id = UUID().uuidString
     let photoURL = directory.appendingPathComponent("\(id).jpg")
-    let developed = try RawDeveloper.develop(rawURL: rawURL, to: photoURL)
+    let developed: RawDeveloper.Developed
+    do {
+      developed = try RawDeveloper.develop(rawURL: rawURL, to: photoURL)
+    } catch {
+      try? FileManager.default.removeItem(at: photoURL)
+      throw error
+    }
 
     var result: [String: Any] = [
       "uri": photoURL.absoluteString,
@@ -84,8 +95,6 @@ enum PhotoLoader {
       }
     }
 
-    removeIfOwned(processedURL, directory: directory)
-    removeIfOwned(rawURL, directory: directory)
     return result
   }
 
