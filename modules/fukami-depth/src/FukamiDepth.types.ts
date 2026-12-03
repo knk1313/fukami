@@ -19,16 +19,30 @@ export interface LoadedPhoto {
   width: number;
   height: number;
   depth?: DepthMap;
+  /** RAWを現像した写真なら true（docs/raw.md） */
+  fromRaw?: boolean;
 }
 
 export interface CapturedPhoto {
+  /** 普通の写真（JPEG）。RAWで撮ったときは、深度を取るためだけに使う */
   uri: string;
   hasDepth: boolean;
+  /** 一緒に撮ったRAW（DNG）。RAWで撮れなかったときはない */
+  rawUri?: string;
+  /** RAWで撮れるカメラなのに、RAWを受け付けない組み合わせ（深度と一緒など）で、普通の写真だけで撮った */
+  rawSkipped: boolean;
+  /** rawSkipped のときの、端末が返した理由（実機で確かめるため） */
+  rawSkippedReason?: string;
 }
+
+/** 撮るRAWの形式。proraw は Apple ProRAW（何枚かを合成したRAW）、bayer はセンサーの値そのままのRAW、none はRAWなし */
+export type RawFormat = "proraw" | "bayer" | "none";
 
 export interface CameraReadyEvent {
   /** 深度つきで撮れるか */
   depthSupported: boolean;
+  /** RAWで撮れるなら、その形式 */
+  rawFormat: RawFormat;
   /** 使っているカメラの名前（端末が付けたもの） */
   device: string;
   /**

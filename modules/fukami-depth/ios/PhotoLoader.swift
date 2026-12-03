@@ -57,6 +57,66 @@ enum PhotoLoader {
     return result
   }
 
+  /**
+   RAWと、同時に撮った普通の写真から、アプリで扱う写真を作る。
+   - 写真：RAWを現像したもの（RawDeveloper）
+   - 深度：普通の写真に埋め込まれた深度を、load と同じ形にしたもの
+   普通の写真は深度を取るためだけに使い、終わったらRAWと一緒に消す（写真の元はRAWだけにする）
+   */
+  static func loadRaw(rawURL: URL, processedURL: URL, into directory: URL) throws -> [String: Any] {
+    // 現像に失敗しても、大きなRAWと普通の写真がキャッシュに残らないようにする
+    defer {
+      removeIfOwned(processedURL, directory: directory)
+      removeIfOwned(rawURL, directory: directory)
+    }
+    let id = UUID().uuidString
+    let photoURL = directory.appendingPathComponent("\(id).jpg")
+    let developed: RawDeveloper.Developed
+    do {
+      developed = try RawDeveloper.develop(rawURL: rawURL, to: photoURL)
+    } catch {
+      try? FileManager.default.removeItem(at: photoURL)
+      throw error
+    }
+
+    var result: [String: Any] = [
+      "uri": photoURL.absoluteString,
+      "width": developed.width,
+      "height": developed.height,
+      "fromRaw": true,
+    ]
+    // 深度は普通の写真から取る。普通の写真になければ、RAWに付いていないかも見る。
+    // 深度が壊れていても、RAWの写真だけで仕上げられるようにする
+    let depthURL = directory.appendingPathComponent("\(id)-depth.png")
+    for url in [processedURL, rawURL] {
+      if let depth = try? extractDepth(fileURL: url, to: depthURL) {
+        result["depth"] = depth
+        break
+      }
+    }
+
+    return result
+  }
+
+  /** アプリのキャッシュ（directory）の中のファイルだけを消す。写真のライブラリなど、外のファイルには触らない */
+  private static func removeIfOwned(_ url: URL, directory: URL) {
+    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
+    guard url.isFileURL, target.hasPrefix(base) else { return }
+    try? FileManager.default.removeItem(at: url)
+  }
+
+  /** ファイルの向きを読んでから extractDepth を呼ぶ。深度がなければ nil */
+  private static func extractDepth(fileURL: URL, to url: URL) throws -> [String: Any]? {
+    guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
+      return nil
+    }
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+    let orientationValue = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+    let orientation = CGImagePropertyOrientation(rawValue: orientationValue) ?? .up
+    return try extractDepth(source: source, orientation: orientation, to: url)
+  }
+
   private static func extractDepth(
     source: CGImageSource,
     orientation: CGImagePropertyOrientation,

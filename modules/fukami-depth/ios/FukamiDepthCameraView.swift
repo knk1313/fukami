@@ -4,6 +4,7 @@ import ExpoModulesCore
 /**
  深度つきで撮るカメラの画面。背面のカメラだけを使い、縦向きで撮る。
  撮った写真のJPEGには、深度（取れるカメラなら）が埋め込まれる。取り出すのは PhotoLoader の仕事。
+ RAWで撮れるカメラでは、RAW（DNG）と普通の写真（JPEG）を1回で一緒に撮る。写真の元はRAWにし、普通の写真は深度を取るためだけに使う（docs/raw.md）
  */
 class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   let onCameraReady = EventDispatcher()
@@ -13,11 +14,46 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
   private let photoOutput = AVCapturePhotoOutput()
   private let previewLayer: AVCaptureVideoPreviewLayer
-  // 以下の4つは sessionQueue の上だけで触る
+  // 以下は sessionQueue の上だけで触る
   private var configured = false
   private var depthEnabled = false
   private var shutterSoundEnabled = true
-  private var pending: [Int64: Promise] = [:]
+  private var raw: RawChoice?
+  /** RAWで撮れなかったときの、AVFoundation の理由。以後は深度を優先して、普通の写真だけで撮る */
+  private var rawFailure: String?
+  private var pending: [Int64: PendingCapture] = [:]
+
+  /** 撮るRAWの形式 */
+  private struct RawChoice {
+    let format: OSType
+    /** proraw：Apple ProRAW（何枚かを合成したRAW）、bayer：センサーの値そのままのRAW */
+    let kind: String
+  }
+
+  /** 撮影中の1枚。RAWと普通の写真は別々に届くので、両方が届くまで持っておく */
+  private final class PendingCapture {
+    let promise: Promise
+    /** RAWも頼んだ撮影か */
+    let usedRaw: Bool
+    /** RAWで撮れるカメラなのに、RAWで撮れずに普通の写真だけで撮ったときの理由 */
+    let rawSkipped: String?
+    var processedURL: URL?
+    var rawURL: URL?
+    var hasDepth = false
+    var failure: String?
+
+    init(promise: Promise, usedRaw: Bool, rawSkipped: String?) {
+      self.promise = promise
+      self.usedRaw = usedRaw
+      self.rawSkipped = rawSkipped
+    }
+
+    func removeFiles() {
+      for url in [processedURL, rawURL].compactMap({ $0 }) {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+  }
 
   required init(appContext: AppContext? = nil) {
     previewLayer = AVCaptureVideoPreviewLayer(session: session)
@@ -106,14 +142,14 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       emitError("カメラを開けませんでした: \(error.localizedDescription)")
       return false
     }
-    // 深度を出せるかは、入力と出力をつないだ後でないとわからない
-    depthEnabled = photoOutput.isDepthDataDeliverySupported
-    photoOutput.isDepthDataDeliveryEnabled = depthEnabled
+    // 深度とRAWを出せるかは、入力と出力をつないだ後でないとわからない
+    configureDepthAndRaw()
     photoOutput.maxPhotoQualityPrioritization = .quality
     session.commitConfiguration()
     configured = true
 
     let enabled = depthEnabled
+    let rawKind = raw?.kind ?? "none"
     let deviceName = choice.device.localizedName
     let soundSuppressible = canSuppressShutterSound()
     DispatchQueue.main.async { [weak self] in
@@ -122,11 +158,58 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       }
       self?.onCameraReady([
         "depthSupported": enabled,
+        "rawFormat": rawKind,
         "device": deviceName,
         "shutterSoundSuppressionSupported": soundSuppressible,
       ])
     }
     return true
+  }
+
+  /**
+   sessionQueue の上、設定の途中で呼ぶ。
+   ProRAW を有効にすると深度を出せなくなる機種では、深度を優先して ProRAW をやめ、センサーの値そのままのRAWを探す。
+   どちらのRAWもなければ、今までどおり普通の写真だけで撮る
+   */
+  private func configureDepthAndRaw() {
+    let depthWithoutProRaw = photoOutput.isDepthDataDeliverySupported
+    var chosen: RawChoice?
+    do {
+      try FukamiObjC.tryBlock {
+        if self.photoOutput.isAppleProRAWSupported {
+          self.photoOutput.isAppleProRAWEnabled = true
+          if depthWithoutProRaw && !self.photoOutput.isDepthDataDeliverySupported {
+            self.photoOutput.isAppleProRAWEnabled = false
+          }
+        }
+        let formats = self.photoOutput.availableRawPhotoPixelFormatTypes
+        if self.photoOutput.isAppleProRAWEnabled,
+          let format = formats.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+        {
+          chosen = RawChoice(format: format, kind: "proraw")
+        } else {
+          if self.photoOutput.isAppleProRAWEnabled {
+            self.photoOutput.isAppleProRAWEnabled = false
+          }
+          if let format = self.photoOutput.availableRawPhotoPixelFormatTypes.first(where: {
+            AVCapturePhotoOutput.isBayerRAWPixelFormat($0)
+          }) {
+            chosen = RawChoice(format: format, kind: "bayer")
+          }
+        }
+      }
+    } catch {
+      chosen = nil
+      // 途中で止まっても、ProRAW が有効のまま残って深度を出せなくならないようにする
+      try? FukamiObjC.tryBlock {
+        if self.photoOutput.isAppleProRAWEnabled {
+          self.photoOutput.isAppleProRAWEnabled = false
+        }
+      }
+    }
+    raw = chosen
+    depthEnabled = photoOutput.isDepthDataDeliverySupported
+    photoOutput.isDepthDataDeliveryEnabled = depthEnabled
   }
 
   func takePicture(promise: Promise) {
@@ -135,53 +218,150 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         promise.reject(CameraNotReadyException())
         return
       }
-      let settings: AVCapturePhotoSettings
-      if self.photoOutput.availablePhotoCodecTypes.contains(.jpeg) {
-        // Skia で確実に読めるように JPEG にする。深度は JPEG にも埋め込まれる
-        settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-      } else {
-        settings = AVCapturePhotoSettings()
-      }
-      settings.isDepthDataDeliveryEnabled = self.depthEnabled
-      settings.embedsDepthDataInPhoto = self.depthEnabled
-      if self.depthEnabled {
-        // 穴（読めない値）を埋めた深度にする
-        settings.isDepthDataFiltered = true
-      }
-      settings.photoQualityPrioritization = .balanced
-      // 消せない端末で true にしないよう、撮るたびに確かめる
-      if !self.shutterSoundEnabled, #available(iOS 18.0, *), self.photoOutput.isShutterSoundSuppressionSupported {
-        settings.isShutterSoundSuppressionEnabled = true
-      }
       if let connection = self.photoOutput.connection(with: .video) {
         Self.setPortrait(connection)
       }
-      self.pending[settings.uniqueID] = promise
-      self.photoOutput.capturePhoto(with: settings, delegate: self)
+
+      if let raw = self.raw, self.rawFailure == nil {
+        guard let failure = self.capture(promise: promise, raw: raw.format, rawSkipped: nil) else {
+          return
+        }
+        self.retryWithoutRaw(promise: promise, rawFailure: failure)
+        return
+      }
+      let rawSkipped = self.raw != nil ? self.rawFailure : nil
+      if let failure = self.capture(promise: promise, raw: nil, rawSkipped: rawSkipped) {
+        promise.reject(CaptureFailedException(failure))
+      }
     }
+  }
+
+  /**
+   sessionQueue の上で呼ぶ。RAWも頼んだ撮影が失敗したので、RAWなしで撮り直す。
+   撮り直せたときだけ、RAWを受け付けない組み合わせ（深度と一緒など）だったとみなし、以後は深度を優先して普通の写真だけで撮る。
+   撮り直しも失敗したら、RAWのせいではないので、RAWはやめずに失敗を返す
+   */
+  private func retryWithoutRaw(promise: Promise, rawFailure: String) {
+    if let failure = capture(promise: promise, raw: nil, rawSkipped: rawFailure) {
+      promise.reject(CaptureFailedException(failure))
+      return
+    }
+    self.rawFailure = rawFailure
+  }
+
+  /**
+   sessionQueue の上で呼ぶ。撮り始められたら nil。
+   組み合わせられない設定で AVFoundation が例外を投げたときはその理由を返し、promise には触らない
+   */
+  private func capture(promise: Promise, raw: OSType?, rawSkipped: String?) -> String? {
+    // Skia で確実に読めるように JPEG にする。深度は JPEG にも埋め込まれる。
+    // RAWと一緒に撮るときは、普通の写真が必ず届くように、JPEG がなければ使える形式を頼む
+    let codec: AVVideoCodecType? =
+      photoOutput.availablePhotoCodecTypes.contains(.jpeg) ? .jpeg : photoOutput.availablePhotoCodecTypes.first
+    let processedFormat: [String: Any]? = codec.map { [AVVideoCodecKey: $0] as [String: Any] }
+    var id: Int64?
+    do {
+      try FukamiObjC.tryBlock {
+        let made: AVCapturePhotoSettings
+        if let raw {
+          // RAW（DNG）と普通の写真を1回で一緒に撮る。普通の写真は深度を取るためだけに使う
+          made = AVCapturePhotoSettings(rawPixelFormatType: raw, processedFormat: processedFormat)
+        } else if codec == .jpeg, let processedFormat {
+          made = AVCapturePhotoSettings(format: processedFormat)
+        } else {
+          made = AVCapturePhotoSettings()
+        }
+        made.isDepthDataDeliveryEnabled = self.depthEnabled
+        made.embedsDepthDataInPhoto = self.depthEnabled
+        if self.depthEnabled {
+          // 穴（読めない値）を埋めた深度にする
+          made.isDepthDataFiltered = true
+        }
+        made.photoQualityPrioritization = .balanced
+        // 消せない端末で true にしないよう、撮るたびに確かめる
+        if !self.shutterSoundEnabled, #available(iOS 18.0, *), self.photoOutput.isShutterSoundSuppressionSupported {
+          made.isShutterSoundSuppressionEnabled = true
+        }
+        id = made.uniqueID
+        self.pending[made.uniqueID] = PendingCapture(promise: promise, usedRaw: raw != nil, rawSkipped: rawSkipped)
+        self.photoOutput.capturePhoto(with: made, delegate: self)
+      }
+    } catch {
+      if let id {
+        pending.removeValue(forKey: id)
+      }
+      return error.localizedDescription
+    }
+    return nil
   }
 
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
     let data = error == nil ? photo.fileDataRepresentation() : nil
+    let isRaw = photo.isRawPhoto
     let hasDepth = photo.depthData != nil
     let id = photo.resolvedSettings.uniqueID
     sessionQueue.async { [weak self] in
-      guard let promise = self?.pending.removeValue(forKey: id) else { return }
+      guard let capture = self?.pending[id] else { return }
       if let error {
-        promise.reject(CaptureFailedException(error.localizedDescription))
+        capture.failure = error.localizedDescription
         return
       }
       guard let data else {
-        promise.reject(CaptureFailedException("写真のデータがありません"))
+        capture.failure = "写真のデータがありません"
         return
       }
       do {
-        let url = try FukamiFiles.newFile("jpg")
+        let url = try FukamiFiles.newFile(isRaw ? "dng" : "jpg")
         try data.write(to: url)
-        promise.resolve(["uri": url.absoluteString, "hasDepth": hasDepth])
+        if isRaw {
+          capture.rawURL = url
+        } else {
+          capture.processedURL = url
+        }
+        // 深度がRAWと普通の写真のどちらに付くかは機種で違うかもしれないので、どちらかにあれば深度ありとする
+        capture.hasDepth = capture.hasDepth || hasDepth
       } catch {
-        promise.reject(CaptureFailedException(error.localizedDescription))
+        capture.failure = error.localizedDescription
       }
+    }
+  }
+
+  /** RAWと普通の写真の両方が届いた（または失敗した）ところで、撮った結果を返す */
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+    error: Error?
+  ) {
+    let id = resolvedSettings.uniqueID
+    sessionQueue.async { [weak self] in
+      guard let self, let capture = self.pending.removeValue(forKey: id) else { return }
+      if let failure = error?.localizedDescription ?? capture.failure {
+        capture.removeFiles()
+        if capture.usedRaw {
+          // 撮り始めた後で、RAWと一緒には撮れないと分かることもある。RAWなしで撮り直す
+          self.retryWithoutRaw(promise: capture.promise, rawFailure: failure)
+        } else {
+          capture.promise.reject(CaptureFailedException(failure))
+        }
+        return
+      }
+      guard let processedURL = capture.processedURL else {
+        capture.removeFiles()
+        capture.promise.reject(CaptureFailedException("写真のデータがありません"))
+        return
+      }
+      var result: [String: Any] = [
+        "uri": processedURL.absoluteString,
+        "hasDepth": capture.hasDepth,
+        "rawSkipped": capture.rawSkipped != nil,
+      ]
+      if let reason = capture.rawSkipped {
+        result["rawSkippedReason"] = reason
+      }
+      if let rawURL = capture.rawURL {
+        result["rawUri"] = rawURL.absoluteString
+      }
+      capture.promise.resolve(result)
     }
   }
 
