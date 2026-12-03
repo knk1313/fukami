@@ -31,6 +31,11 @@ export interface CameraReadyEvent {
   depthSupported: boolean;
   /** 使っているカメラの名前（端末が付けたもの） */
   device: string;
+  /**
+   * シャッター音を消せるか。iOS 18 以降で、iOS が許す端末と地域だけ true。
+   * 日本や韓国などの、決まりで鳴らす必要がある所では false
+   */
+  shutterSoundSuppressionSupported: boolean;
 }
 
 export interface CameraErrorEvent {
@@ -39,6 +44,8 @@ export interface CameraErrorEvent {
 
 export interface DepthCameraViewProps {
   style?: StyleProp<ViewStyle>;
+  /** シャッター音を鳴らすか。false でも、消せない端末では鳴る（CameraReadyEvent の shutterSoundSuppressionSupported） */
+  shutterSoundEnabled: boolean;
   onCameraReady?: (event: { nativeEvent: CameraReadyEvent }) => void;
   onCameraError?: (event: { nativeEvent: CameraErrorEvent }) => void;
 }

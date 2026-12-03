@@ -18,6 +18,11 @@ public class FukamiDepthModule: Module {
     View(FukamiDepthCameraView.self) {
       Events("onCameraReady", "onCameraError")
 
+      // false なら、iOS が許す端末でシャッター音を消す
+      Prop("shutterSoundEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
+        view.setShutterSoundEnabled(enabled)
+      }
+
       AsyncFunction("takePictureAsync") { (view: FukamiDepthCameraView, promise: Promise) in
         view.takePicture(promise: promise)
       }

@@ -13,9 +13,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
   private let photoOutput = AVCapturePhotoOutput()
   private let previewLayer: AVCaptureVideoPreviewLayer
-  // 以下の3つは sessionQueue の上だけで触る
+  // 以下の4つは sessionQueue の上だけで触る
   private var configured = false
   private var depthEnabled = false
+  private var shutterSoundEnabled = true
   private var pending: [Int64: Promise] = [:]
 
   required init(appContext: AppContext? = nil) {
@@ -41,6 +42,16 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
           session.stopRunning()
         }
       }
+    }
+  }
+
+  /**
+   シャッター音を鳴らすか。false でも、iOS が消すのを許さない端末と地域（日本や韓国など）と、iOS 17 以前では鳴る。
+   消せるかは onCameraReady の shutterSoundSuppressionSupported で知らせる
+   */
+  func setShutterSoundEnabled(_ enabled: Bool) {
+    sessionQueue.async { [weak self] in
+      self?.shutterSoundEnabled = enabled
     }
   }
 
@@ -104,11 +115,16 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
 
     let enabled = depthEnabled
     let deviceName = choice.device.localizedName
+    let soundSuppressible = canSuppressShutterSound()
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
         Self.setPortrait(connection)
       }
-      self?.onCameraReady(["depthSupported": enabled, "device": deviceName])
+      self?.onCameraReady([
+        "depthSupported": enabled,
+        "device": deviceName,
+        "shutterSoundSuppressionSupported": soundSuppressible,
+      ])
     }
     return true
   }
@@ -133,6 +149,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         settings.isDepthDataFiltered = true
       }
       settings.photoQualityPrioritization = .balanced
+      // 消せない端末で true にしないよう、撮るたびに確かめる
+      if !self.shutterSoundEnabled, #available(iOS 18.0, *), self.photoOutput.isShutterSoundSuppressionSupported {
+        settings.isShutterSoundSuppressionEnabled = true
+      }
       if let connection = self.photoOutput.connection(with: .video) {
         Self.setPortrait(connection)
       }
@@ -163,6 +183,17 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         promise.reject(CaptureFailedException(error.localizedDescription))
       }
     }
+  }
+
+  /**
+   iOS がシャッター音を消すのを許すか。iOS 18 からの公式の設定だけを使い、システムの音を止める裏の手は使わない。
+   端末と地域の決まりで鳴らす必要がある所（日本や韓国など）では、iOS が false を返す
+   */
+  private func canSuppressShutterSound() -> Bool {
+    if #available(iOS 18.0, *) {
+      return photoOutput.isShutterSoundSuppressionSupported
+    }
+    return false
   }
 
   private func emitError(_ message: String) {

@@ -17,6 +17,7 @@ test("撮る", async ({ page }) => {
   await open(page, "capture");
   await expect(page.getByRole("button", { name: "撮る" })).toBeVisible();
   await expect(page.getByText("深度あり")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "シャッター音" })).toBeVisible();
   await shot(page, "capture");
 });
 

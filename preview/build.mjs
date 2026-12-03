@@ -18,6 +18,7 @@ const replaceNative = {
       [/features\/useLookImages$/, "look-images.ts"],
       [/render\/look$/, "look.ts"],
       [/features\/photo$/, "photo.ts"],
+      [/features\/settings$/, "settings.ts"],
     ];
     for (const [filter, file] of rules) build.onResolve({ filter }, () => ({ path: mock(file) }));
   },
