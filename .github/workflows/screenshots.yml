@@ -1,14 +1,15 @@
 name: スクリーンショット
 
-# 画面にかかわる変更の PR で、新しい画面を Playwright で撮って PR にコメントする。
+# 画面にかかわる変更の PR で、iOS シミュレーターで実際のアプリを動かし、Maestro で撮って PR にコメントする。
 # 画像は screenshots ブランチ（コードとは別の履歴）の pr-<番号>/<コミット>/ に置く
 on:
   pull_request:
     paths:
       - "src/**"
-      - "preview/**"
-      - "e2e/**"
-      - "playwright.config.ts"
+      - "modules/**"
+      - "assets/**"
+      - "app.json"
+      - ".maestro/**"
       - "package.json"
       - "package-lock.json"
       - ".nvmrc"
@@ -27,7 +28,8 @@ jobs:
   screenshots:
     # フォークからの PR と Dependabot の PR には書き込みの権限とトークンがないので、撮らない
     if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       # checkout が残す GITHUB_TOKEN の認証は、ほかのリポジトリを読むときにも使われ、mobile-foundation が見えなくなる。残さない
       - uses: actions/checkout@v7
@@ -51,12 +53,70 @@ jobs:
           git config --global --add url."${AUTH_URL}".insteadOf "ssh://git@github.com/knk1313/"
           git config --global --add url."${AUTH_URL}".insteadOf "git@github.com:knk1313/"
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run screenshot
+      # app.json と config plugin から ios/ を作り、署名なしでシミュレーター用にビルドする（JS も中に入れる Release）
+      - name: シミュレーター用にビルドする
+        run: |
+          npx expo prebuild --platform ios --no-install
+          (cd ios && pod install)
+          WORKSPACE="$(ls -d ios/*.xcworkspace | head -1)"
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+      - name: シミュレーターを起動して、アプリと見本の写真を入れる
+        run: |
+          # 入っている iOS のうちいちばん新しいものの、番号だけの名前の iPhone を使う
+          UDID="$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+$"))]
+            | last | .udid')"
+          if [ -z "$UDID" ] || [ "$UDID" = "null" ]; then
+            echo "::error::使える iPhone のシミュレーターが見つかりません"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          # 時刻や電池が撮るたびに変わらないように、状態バーを固定する
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          xcrun simctl install "$UDID" "$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)"
+          # 写真ピッカーで選ぶ写真がないと止まるので、見本を1枚入れておく（深度は入っていない）
+          xcrun simctl addmedia "$UDID" .maestro/sample.jpg
+      - name: Maestro を入れる
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Maestro で撮る
+        run: |
+          maestro test .maestro/screenshots.yaml
+          # Maestro の版によって、画像を置く場所が実行したフォルダーか .maestro/ になるので、screenshots/ に集める
+          mkdir -p screenshots
+          for name in capture edit-look edit-blur edit-adjust; do
+            if [ ! -f "screenshots/${name}.png" ]; then
+              found="$(find . -path ./node_modules -prune -o -path ./ios -prune -o -path ./build -prune -o -name "${name}.png" -print | head -1)"
+              if [ -z "$found" ]; then
+                echo "::error::${name}.png が見つかりません"
+                exit 1
+              fi
+              cp "$found" "screenshots/${name}.png"
+            fi
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: screenshots/*.png
+      # 失敗したときに、どの画面で止まったかを見られるように、Maestro の記録を残す
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: maestro-debug
+          path: ~/.maestro/tests
+          if-no-files-found: ignore
       - name: 画像を screenshots ブランチに置く
         id: publish
         env:
@@ -118,7 +178,7 @@ jobs:
               "",
               `<table><tr>${head}</tr><tr>${cells}</tr></table>`,
               "",
-              "ブラウザで描いた見本です。写りの LUT とぼけは実機でだけ効きます（preview/ の置き換えを参照）。",
+              "iOS シミュレーターで実際のアプリを撮った画面です。シミュレーターにはカメラがないので、撮る画面にはファインダーの代わりに知らせが出ます。見本の写真には深度がないので、ぼけの面にはスライダーの代わりに案内が出ます。",
             ].join("\n");
             const { owner, repo } = context.repo;
             const issue_number = context.payload.pull_request.number;
