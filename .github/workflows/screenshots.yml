@@ -14,6 +14,16 @@ on:
       - "package-lock.json"
       - ".nvmrc"
       - ".github/workflows/screenshots.yml"
+  # main でネイティブの部分が変わったら、アプリをビルドしてキャッシュに置く（撮らない）。PR はこれを使い回す
+  push:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "assets/**"
+      - "app.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/screenshots.yml"
 
 # 画像を screenshots ブランチに置くことと、PR にコメントすることだけを許す
 permissions:
@@ -27,7 +37,7 @@ concurrency:
 jobs:
   screenshots:
     # フォークからの PR と Dependabot の PR には書き込みの権限とトークンがないので、撮らない
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -35,6 +45,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # シミュレーターの初めての起動には数分かかるので、ビルドと並べて裏で起動しておく
+      - name: シミュレーターを選んで、裏で起動しておく
+        if: github.event_name == 'pull_request'
+        run: |
+          # 入っている iOS のうちいちばん新しいものの、番号だけの名前の iPhone を使う
+          UDID="$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+$"))]
+            | last | .udid')"
+          if [ -z "$UDID" ] || [ "$UDID" = "null" ]; then
+            echo "::error::使える iPhone のシミュレーターが見つかりません"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "UDID=${UDID}" >> "$GITHUB_ENV"
+          nohup xcrun simctl bootstatus "$UDID" -b > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -53,8 +78,33 @@ jobs:
           git config --global --add url."${AUTH_URL}".insteadOf "ssh://git@github.com/knk1313/"
           git config --global --add url."${AUTH_URL}".insteadOf "git@github.com:knk1313/"
       - run: npm ci
+      # ネイティブのアプリは、依存・app.json・modules/・assets/・このファイル・Xcode が同じなら作り直さず、キャッシュから使い回す
+      - name: アプリのキャッシュの鍵を決める
+        id: app-key
+        run: |
+          XCODE="$(xcodebuild -version | tr '\n' ' ' | shasum | cut -c1-8)"
+          echo "key=ios-sim-app-${RUNNER_OS}-${RUNNER_ARCH}-xcode-${XCODE}-${{ hashFiles('package-lock.json', 'app.json', 'modules/**', 'assets/**', '.github/workflows/screenshots.yml') }}" >> "$GITHUB_OUTPUT"
+      - name: キャッシュからアプリを取り出す
+        id: app-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: app-cache
+          key: ${{ steps.app-key.outputs.key }}
+      # pod install が落とす React Native の tarball（約100MB）を毎回落とさないように、置き場所ごとキャッシュする
+      - name: CocoaPods と React Native の落としたものをキャッシュから取り出す
+        id: pods-cache
+        if: steps.app-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: pods-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: pods-${{ runner.os }}-
       # app.json と config plugin から ios/ を作り、署名なしでシミュレーター用にビルドする（JS も中に入れる Release）
+      # ランナーは Apple シリコンなので、arm64 だけをビルドする
       - name: シミュレーター用にビルドする
+        if: steps.app-cache.outputs.cache-hit != 'true'
         run: |
           npx expo prebuild --platform ios --no-install
           (cd ios && pod install)
@@ -67,31 +117,58 @@ jobs:
             -sdk iphonesimulator \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             -quiet
-      - name: シミュレーターを起動して、アプリと見本の写真を入れる
+          mkdir -p app-cache
+          cp -R "$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)" app-cache/
+      - name: CocoaPods と React Native の落としたものをキャッシュに置く
+        if: steps.app-cache.outputs.cache-hit != 'true' && steps.pods-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/Library/Caches/ReactNative
+          key: pods-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: アプリをキャッシュに置く
+        if: steps.app-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: app-cache
+          key: ${{ steps.app-key.outputs.key }}
+      # キャッシュのアプリには前の JS が入っているので、Xcode のビルドと同じ手順で JS だけ作り直して入れ替える
+      - name: JS だけ作り直して、キャッシュのアプリに入れる
+        if: steps.app-cache.outputs.cache-hit == 'true' && github.event_name == 'pull_request'
         run: |
-          # 入っている iOS のうちいちばん新しいものの、番号だけの名前の iPhone を使う
-          UDID="$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+$"))]
-            | last | .udid')"
-          if [ -z "$UDID" ] || [ "$UDID" = "null" ]; then
-            echo "::error::使える iPhone のシミュレーターが見つかりません"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          xcrun simctl boot "$UDID"
+          APP="$(ls -d app-cache/*.app | head -1)"
+          npx expo export:embed \
+            --entry-file index.ts \
+            --platform ios \
+            --dev false \
+            --reset-cache \
+            --bundle-output "$RUNNER_TEMP/main.jsbundle" \
+            --assets-dest "$APP" \
+            --minify false
+          node_modules/hermes-compiler/hermesc/osx-bin/hermesc -emit-binary -max-diagnostic-width=80 -O \
+            -out "$APP/main.jsbundle" "$RUNNER_TEMP/main.jsbundle"
+      - name: シミュレーターの起動を待って、アプリと見本の写真を入れる
+        if: github.event_name == 'pull_request'
+        run: |
+          # 裏で始めた起動が終わるのを待つ（まだ始まっていなければ、ここで起動する）
           xcrun simctl bootstatus "$UDID" -b
           # 時刻や電池が撮るたびに変わらないように、状態バーを固定する
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
-          xcrun simctl install "$UDID" "$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)"
+          xcrun simctl install "$UDID" "$(ls -d app-cache/*.app | head -1)"
           # 写真ピッカーで選ぶ写真がないと止まるので、見本を1枚入れておく（深度は入っていない）
           xcrun simctl addmedia "$UDID" .maestro/sample.jpg
       - name: Maestro を入れる
+        if: github.event_name == 'pull_request'
         run: |
           curl -fsSL "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Maestro で撮る
+        if: github.event_name == 'pull_request'
         run: |
           maestro test .maestro/screenshots.yaml
           # Maestro の版によって、画像を置く場所が実行したフォルダーか .maestro/ になるので、screenshots/ に集める
@@ -106,12 +183,13 @@ jobs:
               cp "$found" "screenshots/${name}.png"
             fi
           done
-      - uses: actions/upload-artifact@v7
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: screenshots/*.png
       # 失敗したときに、どの画面で止まったかを見られるように、Maestro の記録を残す
-      - if: failure()
+      - if: failure() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: maestro-debug
@@ -119,6 +197,7 @@ jobs:
           if-no-files-found: ignore
       - name: 画像を screenshots ブランチに置く
         id: publish
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -154,6 +233,7 @@ jobs:
           echo "::error::screenshots ブランチに push できませんでした"
           exit 1
       - name: PR にコメントする
+        if: github.event_name == 'pull_request'
         uses: actions/github-script@v9
         env:
           DIR: ${{ steps.publish.outputs.dir }}

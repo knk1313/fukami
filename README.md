@@ -39,4 +39,4 @@ npm run ios
 | `.maestro/` | iOSシミュレーターでアプリを動かし、スクリーンショットを撮る手順（Maestro） |
 | `docs/` | 画面の決まりのうちfukamiで変えた所と、試作で確かめたこと |
 
-CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。画面にかかわるPRでは、`.github/workflows/screenshots.yml`がmacOSのランナーでアプリをビルドし、iOSシミュレーターで撮った画面をPRにコメントします。
+CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。画面にかかわるPRでは、`.github/workflows/screenshots.yml`がmacOSのランナーでアプリをビルドし、iOSシミュレーターで撮った画面をPRにコメントします。依存・`app.json`・`modules/`・`assets/`・ワークフロー・Xcodeが変わらないPRでは、ネイティブのビルドを省き、キャッシュのアプリにJSだけ入れ直します。キャッシュは、mainでこれらが変わったときと、キャッシュがないPRで作ります。
