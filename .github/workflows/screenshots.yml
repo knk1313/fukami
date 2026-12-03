@@ -93,12 +93,12 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Maestro で撮る
         run: |
-          maestro test .maestro/screenshots.yaml
-          # Maestro の版によって、画像を置く場所が実行したフォルダーか .maestro/ になるので、screenshots/ に集める
+          maestro test --test-output-dir=maestro-output .maestro/screenshots.yaml
+          # Maestro の版によって、画像は実行したフォルダー、記録のフォルダー（maestro-output/）、~/.maestro/tests/ のどれかに置かれるので、screenshots/ に集める
           mkdir -p screenshots
           for name in capture edit-look edit-blur edit-adjust; do
             if [ ! -f "screenshots/${name}.png" ]; then
-              found="$(find . -path ./node_modules -prune -o -path ./ios -prune -o -path ./build -prune -o -name "${name}.png" -print | head -1)"
+              found="$(find . "$HOME/.maestro" -path ./node_modules -prune -o -path ./ios -prune -o -path ./build -prune -o -name "${name}.png" -print 2>/dev/null | head -1)"
               if [ -z "$found" ]; then
                 echo "::error::${name}.png が見つかりません"
                 exit 1
@@ -115,7 +115,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: maestro-debug
-          path: ~/.maestro/tests
+          path: |
+            maestro-output
+            ~/.maestro/tests
           if-no-files-found: ignore
       - name: 画像を screenshots ブランチに置く
         id: publish
