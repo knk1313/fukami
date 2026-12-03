@@ -13,7 +13,7 @@ import { useLookImages } from "../features/useLookImages";
 import { useThrottled } from "../features/useThrottled";
 import { buildLut, lookPresets, lookRanges, lutToTexture, type LookParams } from "../lut";
 import { makeLutImage, makePreviewPicture, readDepthAt, renderToJpeg } from "../render/look";
-import type { LookUniforms } from "../render/lookShader";
+import { depthUnit, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
 
 const LUT_SIZE = 33;
@@ -95,7 +95,7 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
     if (x < 0 || y < 0 || x > images.photo.width() || y > images.photo.height()) return;
     const d = readDepthAt(images.depth, images.photo, x, y);
     if (d === null) return;
-    setFocusDepth(d);
+    setFocusDepth(depthUnit(d, images.depthScale));
     setFocusPoint({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY });
   }
 

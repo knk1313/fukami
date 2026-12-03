@@ -13,12 +13,10 @@ import {
 } from "@shopify/react-native-skia";
 
 import type { LutTexture } from "../lut/texture";
-import { lookShaderSource, lookUniforms, type LookUniforms } from "./lookShader";
+import { lookShaderSource, lookUniforms, SOFT_SIGMA_RATIO, type DepthScale, type LookUniforms } from "./lookShader";
 
-/** ぼかしは、写真を縮めてから作る（速さとメモリのため）。引き伸ばして使っても、ぼけなので目立たない */
-const BLUR_SCALE = 0.25;
-/** ぼけの大きさ。写真の長い辺に対する割合 */
-const BLUR_SIGMA_RATIO = 0.012;
+/** soft の写真は、縮めてから作る（速さとメモリのため）。大きくぼかす所でしか使わないので、引き伸ばしても目立たない */
+const SOFT_SCALE = 0.5;
 
 let effect: SkRuntimeEffect | null = null;
 
@@ -33,10 +31,12 @@ function lookEffect(): SkRuntimeEffect {
 /** 写真を描くのに要る画像の組。写真を読み込んだときに1回だけ作る */
 export interface LookImages {
   photo: SkImage;
-  /** BLUR_SCALE で縮めた、ぼかした写真 */
-  blurred: SkImage;
+  /** SOFT_SCALE で縮めて、少しぼかした写真 */
+  soft: SkImage;
   /** 深度。取れなかった写真では null */
   depth: SkImage | null;
+  /** 深度の画像の値を、ピントの計算に使う単位に直す式 */
+  depthScale: DepthScale;
 }
 
 export async function loadImage(uri: string): Promise<SkImage> {
@@ -46,18 +46,18 @@ export async function loadImage(uri: string): Promise<SkImage> {
   return image;
 }
 
-/** 写真をぼかした画像を作る。GPUの画面外の面で描く */
-export function makeBlurred(photo: SkImage): SkImage {
-  const w = Math.max(1, Math.round(photo.width() * BLUR_SCALE));
-  const h = Math.max(1, Math.round(photo.height() * BLUR_SCALE));
+/** 写真を縮めて少しぼかした画像（soft）を作る。GPUの画面外の面で描く */
+export function makeSoft(photo: SkImage): SkImage {
+  const w = Math.max(1, Math.round(photo.width() * SOFT_SCALE));
+  const h = Math.max(1, Math.round(photo.height() * SOFT_SCALE));
   const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
   if (!surface) throw new Error("ぼかし用の面を作れませんでした");
   // ぼかしの強さは、写真の座標で決める。下の canvas.scale が、縮めた面の大きさに合わせて縮める
-  const sigma = Math.max(photo.width(), photo.height()) * BLUR_SIGMA_RATIO;
+  const sigma = Math.max(photo.width(), photo.height()) * SOFT_SIGMA_RATIO;
   const paint = Skia.Paint();
   paint.setImageFilter(Skia.ImageFilter.MakeBlur(sigma, sigma, TileMode.Clamp, null));
   const canvas = surface.getCanvas();
-  canvas.scale(BLUR_SCALE, BLUR_SCALE);
+  canvas.scale(SOFT_SCALE, SOFT_SCALE);
   canvas.drawImage(photo, 0, 0, paint);
   surface.flush();
   return surface.makeImageSnapshot();
@@ -75,7 +75,7 @@ export function makeLutImage(texture: LutTexture): SkImage {
   return image;
 }
 
-/** 深度の画像で、写真の画素 (x, y) の値（0〜1、白いほど近い）を読む */
+/** 深度の画像で、写真の画素 (x, y) の値（0〜1、白いほど近い）を読む。ピントに使うときは depthUnit で直す */
 export function readDepthAt(depth: SkImage, photo: SkImage, x: number, y: number): number | null {
   const dx = Math.min(depth.width() - 1, Math.max(0, Math.floor((x / photo.width()) * depth.width())));
   const dy = Math.min(depth.height() - 1, Math.max(0, Math.floor((y / photo.height()) * depth.height())));
@@ -94,7 +94,7 @@ export function readDepthAt(depth: SkImage, photo: SkImage, x: number, y: number
  * 画面に出すときは、呼ぶ側で canvas を縮めてから呼ぶ。
  */
 export function drawLook(canvas: SkCanvas, images: LookImages, lut: SkImage, uniforms: LookUniforms): void {
-  const { photo, blurred, depth } = images;
+  const { photo, soft, depth, depthScale } = images;
   const w = photo.width();
   const h = photo.height();
   const clamp = TileMode.Clamp;
@@ -102,15 +102,15 @@ export function drawLook(canvas: SkCanvas, images: LookImages, lut: SkImage, uni
   const noMip = MipmapMode.None;
 
   const photoShader = photo.makeShaderOptions(clamp, clamp, linear, noMip);
-  const blurredShader = blurred.makeShaderOptions(
+  const softShader = soft.makeShaderOptions(
     clamp,
     clamp,
     linear,
     noMip,
-    Skia.Matrix().scale(w / blurred.width(), h / blurred.height()),
+    Skia.Matrix().scale(w / soft.width(), h / soft.height()),
   );
   // 深度がない写真でも、子のシェーダーの数はそろえる（hasDepth が0なら読まない）
-  const depthImage = depth ?? blurred;
+  const depthImage = depth ?? soft;
   const depthShader = depthImage.makeShaderOptions(
     clamp,
     clamp,
@@ -122,8 +122,8 @@ export function drawLook(canvas: SkCanvas, images: LookImages, lut: SkImage, uni
   const lutShader = lut.makeShaderOptions(clamp, clamp, linear, noMip);
 
   const shader = lookEffect().makeShaderWithChildren(
-    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }),
-    [photoShader, blurredShader, depthShader, lutShader],
+    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { longSide: Math.max(w, h), depthScale }),
+    [photoShader, softShader, depthShader, lutShader],
   );
   const paint = Skia.Paint();
   paint.setShader(shader);
