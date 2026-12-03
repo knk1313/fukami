@@ -2,7 +2,8 @@ import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { Asset, requestPermissionsAsync } from "expo-media-library";
 
-import FukamiDepth, { type LoadedPhoto } from "../../modules/fukami-depth";
+import FukamiDepth, { type DepthMap, type LoadedPhoto } from "../../modules/fukami-depth";
+import { parseDepthFloats } from "../render/depthFloat";
 
 /**
  * 写真のライブラリから1枚選ぶ。選ばなかったときは null。
@@ -32,4 +33,10 @@ export async function saveJpegToLibrary(bytes: Uint8Array): Promise<void> {
   } finally {
     file.delete();
   }
+}
+
+/** 深度を浮動小数のまま読む。行優先・左上からの視差（docs/depth.md） */
+export async function readDepthFloatsAsync(depth: DepthMap): Promise<Float32Array> {
+  const buffer = await new File(depth.floatUri).arrayBuffer();
+  return parseDepthFloats(buffer, depth.width, depth.height);
 }
