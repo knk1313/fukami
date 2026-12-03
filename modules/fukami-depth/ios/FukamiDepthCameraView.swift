@@ -3,7 +3,8 @@ import ExpoModulesCore
 
 /**
  深度つきで撮るカメラの画面。背面のカメラだけを使い、縦向きで撮る。
- 撮った写真のJPEGには、深度（取れるカメラなら）が埋め込まれる。取り出すのは PhotoLoader の仕事。
+ 撮った写真のJPEGには、深度（取れるカメラなら）が埋め込まれる。埋め込みは8ビットに縮められることがあるので、
+ 浮動小数の深度を写真の隣にも残す（DepthSidecar）。取り出すのは PhotoLoader の仕事。
  RAWで撮れるカメラでは、RAW（DNG）と普通の写真（JPEG）を1回で一緒に撮る。写真の元はRAWにし、普通の写真は深度を取るためだけに使う（docs/raw.md）
  */
 class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
@@ -51,6 +52,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     func removeFiles() {
       for url in [processedURL, rawURL].compactMap({ $0 }) {
         try? FileManager.default.removeItem(at: url)
+        DepthSidecar.remove(for: url)
       }
     }
   }
@@ -144,6 +146,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
     // 深度とRAWを出せるかは、入力と出力をつないだ後でないとわからない
     configureDepthAndRaw()
+    if depthEnabled {
+      selectLargestDepthFormat(choice.device)
+    }
     photoOutput.maxPhotoQualityPrioritization = .quality
     session.commitConfiguration()
     configured = true
@@ -151,17 +156,22 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let enabled = depthEnabled
     let rawKind = raw?.kind ?? "none"
     let deviceName = choice.device.localizedName
+    let depthFormat = depthEnabled ? Self.describe(choice.device.activeDepthDataFormat) : nil
     let soundSuppressible = canSuppressShutterSound()
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
         Self.setPortrait(connection)
       }
-      self?.onCameraReady([
+      var event: [String: Any] = [
         "depthSupported": enabled,
         "rawFormat": rawKind,
         "device": deviceName,
         "shutterSoundSuppressionSupported": soundSuppressible,
-      ])
+      ]
+      if let depthFormat {
+        event["depthFormat"] = depthFormat
+      }
+      self?.onCameraReady(event)
     }
     return true
   }
@@ -210,6 +220,51 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     raw = chosen
     depthEnabled = photoOutput.isDepthDataDeliverySupported
     photoOutput.isDepthDataDeliveryEnabled = depthEnabled
+  }
+
+  /**
+   sessionQueue の上、設定の途中で呼ぶ。深度の形式を、今の写真の形式で選べるうち一番大きい浮動小数の深度にする。
+   何も選ばないと、端末が決めた既定の形式（小さいことがある）で撮られる（docs/depth.md）
+   */
+  private func selectLargestDepthFormat(_ device: AVCaptureDevice) {
+    let candidates = device.activeFormat.supportedDepthDataFormats.filter {
+      let type = CMFormatDescriptionGetMediaSubType($0.formatDescription)
+      return type == kCVPixelFormatType_DepthFloat16 || type == kCVPixelFormatType_DepthFloat32
+    }
+    // 大きいものを先に。同じ大きさなら Float32 を先に
+    let best = candidates.max { a, b in
+      let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+      let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+      if da.width * da.height != db.width * db.height {
+        return da.width * da.height < db.width * db.height
+      }
+      return CMFormatDescriptionGetMediaSubType(a.formatDescription) == kCVPixelFormatType_DepthFloat16
+    }
+    guard let best, device.activeDepthDataFormat != best else { return }
+    do {
+      try device.lockForConfiguration()
+      defer { device.unlockForConfiguration() }
+      // 選べない組み合わせでは例外になるので、受け止めて既定の形式のまま撮る
+      try FukamiObjC.tryBlock {
+        device.activeDepthDataFormat = best
+      }
+    } catch {
+      // 既定の形式のまま撮る
+    }
+  }
+
+  /** 深度の形式を「DepthFloat16 768×576」のように書く（実機で確かめるため） */
+  private static func describe(_ format: AVCaptureDevice.Format?) -> String? {
+    guard let format else { return nil }
+    let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+    let names: [OSType: String] = [
+      kCVPixelFormatType_DepthFloat16: "DepthFloat16",
+      kCVPixelFormatType_DepthFloat32: "DepthFloat32",
+      kCVPixelFormatType_DisparityFloat16: "DisparityFloat16",
+      kCVPixelFormatType_DisparityFloat32: "DisparityFloat32",
+    ]
+    let type = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+    return "\(names[type] ?? String(type)) \(dims.width)×\(dims.height)"
   }
 
   func takePicture(promise: Promise) {
@@ -298,7 +353,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
     let data = error == nil ? photo.fileDataRepresentation() : nil
     let isRaw = photo.isRawPhoto
-    let hasDepth = photo.depthData != nil
+    let depthData = error == nil ? photo.depthData : nil
+    let hasDepth = depthData != nil
     let id = photo.resolvedSettings.uniqueID
     sessionQueue.async { [weak self] in
       guard let capture = self?.pending[id] else { return }
@@ -313,6 +369,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       do {
         let url = try FukamiFiles.newFile(isRaw ? "dng" : "jpg")
         try data.write(to: url)
+        // 写真に埋め込む深度は8ビットに縮められることがあるので、浮動小数のまま隣に残す。
+        // 残せなくても、埋め込まれた深度で続けられる
+        if let depthData {
+          try? DepthSidecar.write(depthData, for: url)
+        }
         if isRaw {
           capture.rawURL = url
         } else {

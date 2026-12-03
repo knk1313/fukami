@@ -21,7 +21,14 @@ export interface CaptureScreenProps {
 
 type CameraState =
   | { status: "starting" }
-  | { status: "ready"; depthSupported: boolean; soundSuppressible: boolean; rawFormat: RawFormat }
+  | {
+      status: "ready";
+      depthSupported: boolean;
+      soundSuppressible: boolean;
+      rawFormat: RawFormat;
+      /** 撮る深度の大きさ（例：768×576）。実機で、一番大きい深度で撮れているかを見るため */
+      depthSize: string | null;
+    }
   | { status: "error"; message: string };
 
 const RAW_LABELS: Record<RawFormat, string> = {
@@ -61,9 +68,14 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
       if (!shot) return null;
       setRawSkipped(shot.rawSkipped ? (shot.rawSkippedReason ?? "理由は分かりません") : null);
       // RAWで撮れたときは、RAWを現像した写真を元にし、普通の写真からは深度だけを取る（docs/raw.md）
-      return shot.rawUri
+      const loaded = await (shot.rawUri
         ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri)
-        : FukamiDepth.loadPhotoAsync(shot.uri);
+        : FukamiDepth.loadPhotoAsync(shot.uri));
+      if (__DEV__) {
+        // 実機で、どの深度をどの大きさで使えたかを確かめるため（docs/depth.md）
+        console.log("[fukami] depth", loaded.depth ?? "なし");
+      }
+      return loaded;
     });
 
   const pick = () => run("pick", pickPhoto);
@@ -73,7 +85,9 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   const depthLabel =
     camera.status === "ready"
       ? `${RAW_LABELS[rawSkipped === null ? camera.rawFormat : "none"]}・${
-          camera.depthSupported ? "深度あり" : "深度なし・色の変換だけ"
+          camera.depthSupported
+            ? `深度あり${camera.depthSize ? ` ${camera.depthSize}` : ""}`
+            : "深度なし・色の変換だけ"
         }`
       : null;
 
@@ -103,6 +117,7 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
                 depthSupported: nativeEvent.depthSupported,
                 soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
                 rawFormat: nativeEvent.rawFormat,
+                depthSize: nativeEvent.depthFormat?.match(/\d+×\d+/)?.[0] ?? null,
               });
             }}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
