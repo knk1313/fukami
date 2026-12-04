@@ -105,7 +105,7 @@ main() {
   if [ "$mode" = "uninstall" ]; then
     unload
     rm -f "$PLIST"
-    log "自動の入れ直しを外しました。設定（$FUKAMI_CONFIG）と専用のチェックアウト（$CHECKOUT）は残しています。要らなければ手で消してください"
+    log "自動の入れ直しを外しました。設定（${FUKAMI_CONFIG}）と専用のチェックアウト（${CHECKOUT}）は残しています。要らなければ手で消してください"
     return 0
   fi
   if [ "$mode" = "run" ]; then
