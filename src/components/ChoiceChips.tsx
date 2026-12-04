@@ -58,27 +58,27 @@ function Chip({ choice, selected, onChange, chipHeight, slop }: { choice: Choice
   const [scale] = useState(() => new Animated.Value(1));
   const press = (to: number) => Animated.spring(scale, { toValue: to, ...springConfig }).start();
   return (
-          <Pressable
-            onPressIn={() => press(0.93)}
-            onPressOut={() => press(1)}
-            accessibilityRole="radio"
-            aria-checked={selected}
-            accessibilityLabel={choice.label}
-            accessibilityHint={choice.description}
-            onPress={() => onChange(choice.id)}
-            hitSlop={{ top: slop, bottom: slop }}
+    <Pressable
+      onPressIn={() => press(0.93)}
+      onPressOut={() => press(1)}
+      accessibilityRole="radio"
+      aria-checked={selected}
+      accessibilityLabel={choice.label}
+      accessibilityHint={choice.description}
+      onPress={() => onChange(choice.id)}
+      hitSlop={{ top: slop, bottom: slop }}
+    >
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <GlassSurface selected={selected} style={{ height: chipHeight, justifyContent: "center", paddingHorizontal: theme.spacing.m }}>
+          <Text
+            variant="small"
+            numberOfLines={1}
+            style={{ fontWeight: theme.fontWeight.medium, color: selected ? theme.glass.onForeground : theme.glass.foreground }}
           >
-            <Animated.View style={{ transform: [{ scale }] }}>
-              <GlassSurface selected={selected} style={{ height: chipHeight, justifyContent: "center", paddingHorizontal: theme.spacing.m }}>
-                <Text
-                  variant="small"
-                  numberOfLines={1}
-                  style={{ fontWeight: theme.fontWeight.medium, color: selected ? "#1c1c1e" : "#ffffff" }}
-                >
-                  {choice.label}
-                </Text>
-              </GlassSurface>
-            </Animated.View>
-          </Pressable>
+            {choice.label}
+          </Text>
+        </GlassSurface>
+      </Animated.View>
+    </Pressable>
   );
 }

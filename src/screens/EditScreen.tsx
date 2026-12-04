@@ -1,21 +1,21 @@
 import { Button, Spinner, Stack, Text } from "@knk1313/mobile-foundation";
 import { Canvas, Image as SkiaImage, type SkImage } from "@shopify/react-native-skia";
-import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Animated, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { type ComponentRef, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Animated, Image, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { PanelTabs } from "../components/PanelTabs";
 import { Slider } from "../components/Slider";
 import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
-import { type Choice } from "../components/ChoiceChips";
 import { PullDownMenu } from "../components/PullDownMenu";
 import { GlassButton } from "../components/GlassButton";
 import { SettingsGroup } from "../components/SettingsGroup";
-import { ToastView, useToast } from "../components/Toast";
+import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { usePreviewGesture } from "../features/usePreviewGesture";
 import { relativeTransform, unzoomPoint } from "../features/zoomMath";
-import { NO_LOOK_ID, NO_LOOK_NAME } from "../features/viewfinderLook";
+import { cameraChoices } from "../features/cameraChoices";
+import { NO_LOOK_ID } from "../features/viewfinderLook";
 import { useLookImages } from "../features/useLookImages";
 import { animateContent } from "../features/motion";
 import { useSettled } from "../features/useSettled";
@@ -48,7 +48,14 @@ const signedFixed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
 const degrees = (v: number) => `${Math.round(v)}`;
 
 export interface EditScreenProps {
-  photo: LoadedPhoto;
+  /** 読み込み（RAWの現像、深度の取り出し）が終わった写真。終わるまでは null で、placeholderUri の絵を見せる */
+  photo: LoadedPhoto | null;
+  /** 読み込みが終わるまで、写真の代わりに見せる絵 */
+  placeholderUri?: string;
+  /** 読み込みに失敗したときの理由 */
+  loadError?: string | null;
+  /** 開いたときに出すお知らせ */
+  notice?: ToastMessage;
   /** 撮る画面で選んだ写り。あれば、それを最初の写りにする */
   initialLookId?: string;
   onBack: () => void;
@@ -58,12 +65,12 @@ export interface EditScreenProps {
  * 写真に深度のぼけと色の変換を当て、保存する画面。
  * 上に戻ると保存、真ん中に写真、下に「フィルター」「背景ぼかし」「色と明るさ」を切り替える面を置く
  */
-export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
+export function EditScreen({ photo, placeholderUri, loadError: photoError, notice, initialLookId, onBack }: EditScreenProps) {
   const theme = useStageTheme();
   // 深度のない写真に、写真から推定した深度（docs/mono-depth.md）。どの写真の深度かを一緒に持つ
   const [estimated, setEstimated] = useState<{ uri: string; depth: DepthMap } | null>(null);
-  const current = useMemo<LoadedPhoto>(
-    () => (estimated && estimated.uri === photo.uri ? { ...photo, depth: estimated.depth } : photo),
+  const current = useMemo<LoadedPhoto | null>(
+    () => (photo && estimated && estimated.uri === photo.uri ? { ...photo, depth: estimated.depth } : photo),
     [photo, estimated],
   );
   const [modelStatus, setModelStatus] = useState<MonoDepthModelStatus>(() => monoDepthModelStatus());
@@ -100,9 +107,29 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   // ピントを合わせた場所に、輪を出す
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
   const [panel, setPanelNow] = useState<Panel>("blur");
+  // 面の中身は、両方とも作っておき、見せる方だけを切り替える。切り替えのたびにスライダーを作り直すと、引っかかるため。
+  // 入れ替わりは、ネイティブの動きで、すっと浮かび上がらせる
+  const [panelFade] = useState(() => new Animated.Value(1));
+  const panelScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const setPanel = (next: Panel) => {
-    animateContent();
-    setPanelNow(next);
+    if (next !== panel) setPanelNow(next);
+  };
+  // 薄くするのは、新しい中身が画面に出る直前（描き終えてから）にする。押した時点で薄くすると、
+  // 描き終えるまでの間、前の中身も新しい中身も見えない空の面が出る
+  const panelShown = useRef(panel);
+  useLayoutEffect(() => {
+    if (panelShown.current === panel) return;
+    panelShown.current = panel;
+    panelScroll.current?.scrollTo({ y: 0, animated: false });
+    panelFade.setValue(0);
+    Animated.timing(panelFade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+  }, [panel, panelFade]);
+  // スライダーを動かすたびに増やす。動かしている間だけ、プレビューを半分の解像度で描く（useSettled）。
+  // フィルターの切り替えや、ピントを触ったときのような一度きりの変更は、初めから細かく描き、描き直しを1回で済ませる
+  const [slideTick, setSlideTick] = useState(0);
+  const slide = (apply: (v: number) => void) => (v: number) => {
+    setSlideTick((t) => t + 1);
+    apply(v);
   };
   const gesture = usePreviewGesture({ width: view.width, height: view.height, onTap: (x, y) => onTapPhoto(x, y) });
   const [saving, setSaving] = useState(false);
@@ -125,10 +152,15 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   // 作り直した後は、前のLUTの画像をすぐに手放す
   useEffect(() => () => lutImage.dispose(), [lutImage]);
   // 写真を読み込めなかったことも、お知らせとして出す
-  const loadError = state.status === "error" ? state.message : null;
+  const loadError = photoError ?? (state.status === "error" ? state.message : null);
   useEffect(() => {
     if (loadError) show({ tone: "danger", title: loadError });
   }, [loadError, show]);
+  // 開いたときのお知らせは、最初の1回だけ出す
+  useEffect(() => {
+    if (notice) show(notice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 「フィルターの強さ」は、切り出し以外の効果もまとめて弱める
   const uniforms: LookUniforms = {
@@ -145,8 +177,6 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
     crop: shown.effects.crop,
   };
 
-  // スライダーを動かしている間は、半分の解像度で描いて軽くし、止まって0.15秒したら、細かく描き直す
-  const editKey = `${lutStrength}|${focusDepth}|${focusRange}|${blurAmount}|${shown === lookBundle}`;
   // 面の高さ：上の列を除いた高さを、写真と 1 : 0.8 に分ける（写真の領域は、この分だけ下を空ける）
   const sheetHeight = Math.round(((windowHeight - insets.top - 44) * 0.8) / 1.8);
   // 面を閉じたときの写真の拡大率。写真の領域は、開閉で作り直さず（作り直すと、プレビューを描き直して重い）、
@@ -163,14 +193,17 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   // 閉じる動きが終わってから、拡大した分だけ細かく描き直す（動いている間は、描き直さない）
   const closedSettled = useSettled(!sheetOpen, 350);
   const boost = !sheetOpen && closedSettled ? closedScale : 1;
-  const settledKey = useSettled(editKey, 150);
-  const pixelRatio = (settledKey === editKey ? PixelRatio.get() : Math.max(1, PixelRatio.get() / 2)) * boost;
+  // スライダーを動かしている間は、半分の解像度で描いて軽くし、止まって0.15秒したら、細かく描き直す
+  const sliding = useSettled(slideTick, 150) !== slideTick;
+  const pixelRatio = (sliding ? Math.max(1, PixelRatio.get() / 2) : PixelRatio.get()) * boost;
   const preview = useMemo(() => {
     if (!images || view.width === 0 || view.height === 0) return null;
     return makePreviewImage(images, lutImage, uniforms, view.width, view.height, pixelRatio, gesture.committed);
     // uniforms は下の値から毎回作るので、中身の値で比べる
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [images, lutImage, view, lutStrength, hasDepth, focusDepth, focusRange, shown, gesture.committed, pixelRatio]);
+
+  const placeholder = useFadeOut(preview !== null);
 
   // 作り直したら、前のプレビューの画像を手放す。今の画像は、画面に出ているので残す
   // 切り出しが変わるとき（iPhone ↔ Leica）は、前の画像を残して、新しい画像とすり替える。
@@ -199,7 +232,9 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   function onLayout(e: LayoutChangeEvent) {
     const { width, height } = e.nativeEvent.layout;
     // 大きさが変わると（調整の面を開閉すると）、拡大の基準が変わるので、拡大を戻す
-    if (width !== view.width || height !== view.height) gesture.reset();
+    // 同じ大きさなら、プレビューを描き直さないように、値を変えない
+    if (width === view.width && height === view.height) return;
+    gesture.reset();
     setView({ width, height });
   }
 
@@ -245,6 +280,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
   /** 深度のない写真に、推定した深度を付ける。モデルがまだなければ、先に落とす */
   async function estimateDepth() {
+    if (!photo) return;
     hide();
     try {
       if (monoDepthModelStatus() === "missing") {
@@ -299,10 +335,6 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
   const ring = theme.hitSize;
   const liveShift = relativeTransform(gesture.live, gesture.committed);
-  const cameras: readonly Choice[] = [
-    { id: NO_LOOK_ID, label: NO_LOOK_NAME },
-    ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
-  ];
 
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
@@ -310,10 +342,16 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
       <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
         <GlassButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
         <View style={styles.title}>
-          <PullDownMenu choices={cameras} value={presetId} onChange={(id) => {
+          <PullDownMenu
+            choices={cameraChoices}
+            value={presetId}
+            onChange={(id) => {
               animateContent();
               choosePreset(id);
-            }} fallbackLabel="カスタム" accessibilityLabel="フィルター" />
+            }}
+            fallbackLabel="カスタム"
+            accessibilityLabel="フィルター"
+          />
         </View>
         <GlassButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
       </View>
@@ -334,10 +372,11 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
         ]}
         onLayout={onLayout}
         accessible
-        accessibilityLabel="写真。2本指かダブルタップで拡大"
+        accessibilityLabel={preview ? "写真。2本指かダブルタップで拡大" : "写真を読み込み中"}
+        aria-busy={!preview && !loadError}
         {...gesture.handlers}
       >
-        {state.status === "loading" ? (
+        {!placeholderUri && state.status === "loading" && !loadError ? (
           <View style={[styles.fill, styles.center]}>
             <Spinner label="写真を読み込み中" />
           </View>
@@ -390,6 +429,13 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
             </View>
           </Animated.View>
         ) : null}
+        {/* 読み込みが終わるまでは、先に届いた絵を見せる。仕上がった写真が出たら、上から薄くして消す */}
+        {placeholderUri && placeholder.shown ? (
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { opacity: placeholder.opacity }]}>
+            <Image source={{ uri: placeholderUri }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityIgnoresInvertColors />
+            {!preview && !loadError ? <Spinner /> : null}
+          </Animated.View>
+        ) : null}
         {focusPoint && hasDepth ? (
           <View
             pointerEvents="none"
@@ -431,57 +477,57 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
           <GlassButton icon="close" size={32} accessibilityLabel="調整を閉じる" onPress={() => setSheetOpen(false)} />
         </View>
 
-        <ScrollView style={styles.fill} contentContainerStyle={{ gap: theme.spacing.m, paddingBottom: theme.spacing.m }}>
-          {panel === "blur" ? (
-            hasDepth ? (
-              <>
-                <SettingsGroup>
-                  {presetId !== NO_LOOK_ID ? (
-                    <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setLutStrength} />
-                  ) : null}
-                  <Slider label="ぼかしの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setBlurAmount} />
-                  <Slider label="ピントの範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={setFocusRange} />
-                </SettingsGroup>
-              </>
-            ) : (
-              <Stack gap="s">
-                {presetId !== NO_LOOK_ID ? (
+        <Animated.View style={[styles.fill, { opacity: panelFade }]}>
+          <ScrollView ref={panelScroll} style={styles.fill} contentContainerStyle={{ paddingBottom: theme.spacing.m }}>
+            <View style={[{ gap: theme.spacing.m }, panel === "blur" ? null : styles.hidden]}>
+              {hasDepth ? (
+                <>
                   <SettingsGroup>
-                    <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setLutStrength} />
+                    {presetId !== NO_LOOK_ID ? (
+                      <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setLutStrength)} />
+                    ) : null}
+                    <Slider label="ぼかしの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setBlurAmount)} />
+                    <Slider label="ピントの範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={slide(setFocusRange)} />
                   </SettingsGroup>
-                ) : null}
-                <Text variant="small" tone="muted">
-                  {modelStatus === "unsupported" ? "この写真には、ぼかしを付けられません" : "この写真には深度がありません"}
-                </Text>
-                {modelStatus === "missing" ? (
-                  <Text variant="caption" tone="muted">
-                    初回のみ、モデル（約50MB）を落とします
+                </>
+              ) : (
+                <Stack gap="s">
+                  {presetId !== NO_LOOK_ID ? (
+                    <SettingsGroup>
+                      <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setLutStrength)} />
+                    </SettingsGroup>
+                  ) : null}
+                  <Text variant="small" tone="muted">
+                    {modelStatus === "unsupported" ? "この写真には、ぼかしを付けられません" : "この写真には深度がありません"}
                   </Text>
-                ) : null}
-                {modelStatus !== "unsupported" ? (
-                  <Button
-                    variant="secondary"
-                    onPress={estimateDepth}
-                    disabled={!images || saving}
-                    pending={estimating !== null}
-                    pendingLabel={estimating === "download" ? "モデルを落としています" : "推定中"}
-                  >
-                    {modelStatus === "missing" ? "モデルを落として推定する" : "深度を推定する"}
-                  </Button>
-                ) : null}
-              </Stack>
-            )
-          ) : null}
-
-          {panel === "adjust" ? (
-            <>
+                  {modelStatus === "missing" ? (
+                    <Text variant="caption" tone="muted">
+                      初回のみ、モデル（約50MB）を落とします
+                    </Text>
+                  ) : null}
+                  {modelStatus !== "unsupported" ? (
+                    <Button
+                      variant="secondary"
+                      onPress={estimateDepth}
+                      disabled={!images || saving}
+                      pending={estimating !== null}
+                      pendingLabel={estimating === "download" ? "モデルを落としています" : "推定中"}
+                    >
+                      {modelStatus === "missing" ? "モデルを落として推定する" : "深度を推定する"}
+                    </Button>
+                  ) : null}
+                </Stack>
+              )}
+            </View>
+  
+            <View style={[{ gap: theme.spacing.m }, panel === "adjust" ? null : styles.hidden]}>
               <SettingsGroup>
-                <Slider label="露出" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} origin={0} unit="段" format={signedFixed} onChange={(v) => tweak(() => ({ exposure: v }))} />
-                <Slider label="暖かみ" value={params.temperature} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ temperature: v }))} />
-                <Slider label="色合い" value={params.tint} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ tint: v }))} />
-                <Slider label="コントラスト" value={params.contrast} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ contrast: v }))} />
-                <Slider label="彩度" value={params.saturation} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ saturation: v }))} />
-                <Slider label="フェード" value={params.fade} min={0} max={1} step={0.05} unit="%" format={percent} onChange={(v) => tweak(() => ({ fade: v }))} />
+                <Slider label="露出" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} origin={0} unit="段" format={signedFixed} onChange={slide((v) => tweak(() => ({ exposure: v })))} />
+                <Slider label="暖かみ" value={params.temperature} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={slide((v) => tweak(() => ({ temperature: v })))} />
+                <Slider label="色合い" value={params.tint} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={slide((v) => tweak(() => ({ tint: v })))} />
+                <Slider label="コントラスト" value={params.contrast} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={slide((v) => tweak(() => ({ contrast: v })))} />
+                <Slider label="彩度" value={params.saturation} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={slide((v) => tweak(() => ({ saturation: v })))} />
+                <Slider label="フェード" value={params.fade} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide((v) => tweak(() => ({ fade: v })))} />
               </SettingsGroup>
               <SettingsGroup>
                 <Slider
@@ -492,7 +538,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   step={0.05}
                   unit="%"
                   format={percent}
-                  onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, amount: v } }))}
+                  onChange={slide((v) => tweak((p) => ({ shadows: { ...p.shadows, amount: v } })))}
                 />
                 <Slider
                   label="シャドウの色（色相）"
@@ -502,7 +548,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   step={5}
                   unit="°"
                   format={degrees}
-                  onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, hue: v } }))}
+                  onChange={slide((v) => tweak((p) => ({ shadows: { ...p.shadows, hue: v } })))}
                 />
                 <Slider
                   label="ハイライトの色（濃さ）"
@@ -512,7 +558,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   step={0.05}
                   unit="%"
                   format={percent}
-                  onChange={(v) => tweak((p) => ({ highlights: { ...p.highlights, amount: v } }))}
+                  onChange={slide((v) => tweak((p) => ({ highlights: { ...p.highlights, amount: v } })))}
                 />
                 <Slider
                   label="ハイライトの色（色相）"
@@ -522,12 +568,12 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   step={5}
                   unit="°"
                   format={degrees}
-                  onChange={(v) => tweak((p) => ({ highlights: { ...p.highlights, hue: v } }))}
+                  onChange={slide((v) => tweak((p) => ({ highlights: { ...p.highlights, hue: v } })))}
                 />
               </SettingsGroup>
-            </>
-          ) : null}
-        </ScrollView>
+            </View>
+          </ScrollView>
+        </Animated.View>
       </Animated.View>
 
       {/* 開くボタン：面が閉じるとき、面と入れ替わるように、ふわっと現れる */}
@@ -547,9 +593,26 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   );
 }
 
+/** ready になったら、0.2秒で薄くして消す。消えたら shown が false になる */
+function useFadeOut(ready: boolean) {
+  const [opacity] = useState(() => new Animated.Value(1));
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    if (!ready || !shown) return;
+    const animation = Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true });
+    animation.start(({ finished }) => {
+      if (finished) setShown(false);
+    });
+    return () => animation.stop();
+  }, [ready, shown, opacity]);
+  return { opacity, shown };
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
+  // 見せていない面。作ったまま、場所も取らない
+  hidden: { display: "none" },
   bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { flex: 1, alignItems: "center" },
   // 写真と面の高さの割合。面を切り替えても、写真の大きさを変えない

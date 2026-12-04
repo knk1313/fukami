@@ -1,6 +1,6 @@
-import { EmptyState, Text } from "@knk1313/mobile-foundation";
+import { EmptyState } from "@knk1313/mobile-foundation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
@@ -12,26 +12,39 @@ import FukamiDepth, {
   type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
-import { ChoiceChips, type Choice } from "../components/ChoiceChips";
+import { ChoiceChips } from "../components/ChoiceChips";
 import { GlassButton } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
+import { LibraryButton } from "../components/LibraryButton";
 import { Histogram } from "../components/Histogram";
 import { Shutter } from "../components/Shutter";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
+import { cameraChoices } from "../features/cameraChoices";
 import { autoControls, type CameraControls } from "../features/exposure";
 import { createHistogramFeed } from "../features/histogram";
-import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
+import { NO_LOOK_ID, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
-import { latestPhotoUriAsync, pickPhoto } from "../features/photo";
+import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
+
+/** 仕上げる画面を開くのに渡すもの。読み込み（load）を待たずに渡し、仕上げる画面で待つ */
+export interface OpenPhoto {
+  /** 読み込みが終わるまで見せる絵。撮った普通の写真か、選んだ写真の場所 */
+  placeholderUri: string;
+  /** RAWの現像と深度の取り出し。時間がかかる */
+  load: Promise<LoadedPhoto>;
+  /** 撮る画面で写りを選んだときだけ渡す。仕上げる画面の最初の写りにする */
+  lookId?: string;
+  /** 仕上げる画面を開いたときに出すお知らせ（RAWで撮れなかったときなど） */
+  notice?: ToastMessage;
+}
 
 export interface CaptureScreenProps {
   /** false の間は、仕上げる画面の裏に隠れている。カメラを止め、戻ったら（true になったら）すぐ動かす */
   active: boolean;
   /** 前に撮る画面で選んでいた写り。撮り直しても、選んだ写りのままにする */
   initialLookId?: string;
-  /** lookId は、撮る画面で写りを選んだときだけ渡す。仕上げる画面の最初の写りにする */
-  onPhoto: (photo: LoadedPhoto, lookId?: string) => void;
+  onOpen: (open: OpenPhoto) => void;
 }
 
 /**
@@ -74,12 +87,6 @@ function useAnimatedRect(target: { left: number; top: number; width: number; hei
   return { position: "absolute" as const, ...values };
 }
 
-/** 撮る画面で選べるカメラ。先頭の iPhone は、フィルターを当てない */
-const CAMERAS: readonly Choice[] = [
-  { id: NO_LOOK_ID, label: NO_LOOK_NAME },
-  ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
-];
-
 type CameraState =
   | { status: "starting" }
   | {
@@ -100,15 +107,15 @@ const FOCUS_RING_MS = 1500;
 const LOCK_PRESS_MS = 500;
 
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
-export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenProps) {
+export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenProps) {
   const theme = useStageTheme();
   const cameraRef = useRef<DepthCameraViewRef>(null);
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
   const { toast, show, hide } = useToast();
   const sampleToast = useRef(0);
-  // RAWで撮れなかったときの理由（以後は普通の写真で撮る）。撮れたときは null
-  const [rawSkipped, setRawSkipped] = useState<string | null>(null);
+  // RAWで撮れなかったときの、最後に知らせた理由（以後は普通の写真で撮る）。同じ理由を、撮るたびに知らせないため
+  const rawSkipped = useRef<string | null>(null);
   // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
   const [controls] = useState<CameraControls>(autoControls);
   const [status, setStatus] = useState<CameraStatusEvent | null>(null);
@@ -162,12 +169,13 @@ export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenP
     });
   }
 
-  async function run(kind: "capture" | "pick", task: () => Promise<LoadedPhoto | null>) {
+  // 撮るか選ぶまでを待ち、読み込み（RAWの現像、深度の取り出し）は待たずに、仕上げる画面を開く
+  async function run(kind: "capture" | "pick", task: () => Promise<Omit<OpenPhoto, "lookId"> | null>) {
     setBusy(kind);
     hide();
     try {
-      const photo = await task();
-      if (photo) onPhoto(photo, lookId ?? undefined);
+      const next = await task();
+      if (next) onOpen({ ...next, lookId: lookId ?? undefined });
     } catch (e) {
       show({ tone: "danger", title: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -179,34 +187,36 @@ export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenP
     run("capture", async () => {
       const shot = await cameraRef.current?.takePictureAsync();
       if (!shot) return null;
-      setRawSkipped(shot.rawSkipped ? (shot.rawSkippedReason ?? "理由は分かりません") : null);
       // RAWで撮れたときは、RAWを現像した写真を元にし、普通の写真からは深度だけを取る（docs/raw.md）
-      const loaded = await (shot.rawUri
-        ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri)
-        : FukamiDepth.loadPhotoAsync(shot.uri));
+      const load = shot.rawUri ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri) : FukamiDepth.loadPhotoAsync(shot.uri);
       if (__DEV__) {
         // 実機で、どの深度をどの大きさで使えたかを確かめるため（docs/depth.md）
-        console.log("[fukami] depth", loaded.depth ?? "なし");
+        load.then((loaded) => console.log("[fukami] depth", loaded.depth ?? "なし"), () => {});
       }
-      return loaded;
+      const skipped = shot.rawSkipped ? (shot.rawSkippedReason ?? "理由は分かりません") : null;
+      // RAWで撮れなかったときは、理由が変わったときだけ、仕上げる画面で知らせる
+      const notice: ToastMessage | undefined =
+        skipped !== null && skipped !== rawSkipped.current
+          ? {
+              tone: "info",
+              title: "この機種では、深度を残したままRAWで撮れませんでした",
+              detail: `深度を残すために、iPhoneが仕上げた写真を元にしています（${skipped}）。`,
+            }
+          : undefined;
+      rawSkipped.current = skipped;
+      return { placeholderUri: shot.uri, load, notice };
     });
 
-  const pick = () => run("pick", pickPhoto);
+  const pick = () =>
+    run("pick", async () => {
+      const uri = await pickPhotoUri();
+      return uri ? { placeholderUri: uri, load: FukamiDepth.loadPhotoAsync(uri) } : null;
+    });
   // 状態のお知らせは、画面に居座らせず、変わったときだけトーストで出す
   const cameraError = camera.status === "error" ? camera.message : null;
   useEffect(() => {
     if (cameraError) show({ tone: "danger", title: cameraError });
   }, [cameraError, show]);
-  // RAWで撮れなかったときは、撮った直後に理由を知らせる
-  useEffect(() => {
-    if (rawSkipped !== null) {
-      show({
-        tone: "info",
-        title: "この機種では、深度を残したままRAWで撮れませんでした",
-        detail: `深度を残すために、iPhoneが仕上げた写真を元にしています（${rawSkipped}）。`,
-      });
-    }
-  }, [rawSkipped, show]);
   const lookKey = lookId ?? NO_LOOK_ID;
   const frame = useAnimatedRect(viewfinderRect(box, lookId));
 
@@ -239,8 +249,8 @@ export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenP
               style={StyleSheet.absoluteFill}
               active={active}
               onCameraReady={({ nativeEvent }) => {
-                // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
-                setRawSkipped(null);
+                // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、こちらの記録も戻す
+                rawSkipped.current = null;
                 // 前に開いていたときのヒストグラムを出さない
                 histogramFeed.push(null);
                 setCamera({
@@ -315,39 +325,14 @@ export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenP
       {/* カメラの選択。最初は iPhone（フィルターなし） */}
       {hasCamera ? (
         <View style={{ marginTop: theme.spacing.s, paddingHorizontal: theme.spacing.m }}>
-          <ChoiceChips choices={CAMERAS} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
+          <ChoiceChips choices={cameraChoices} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
         </View>
       ) : null}
 
       {/* 下の列：写真から選ぶ、シャッター */}
       <View style={[styles.controls, styles.fill, { paddingHorizontal: theme.spacing.l }]}>
         <View style={styles.side}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="写真から選ぶ"
-            aria-disabled={busy !== null}
-            aria-busy={busy === "pick"}
-            disabled={busy !== null}
-            onPress={pick}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: theme.radius.lg,
-              borderWidth: 1.5,
-              borderColor: theme.stage.selected,
-              backgroundColor: theme.colors.muted,
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "hidden",
-              opacity: busy !== null ? 0.5 : 1,
-            }}
-          >
-            {latestUri ? (
-              <Image source={{ uri: latestUri }} accessibilityIgnoresInvertColors style={{ width: "100%", height: "100%" }} resizeMode="cover" />
-            ) : (
-              <Text variant="caption">{busy === "pick" ? "読込中" : "写真"}</Text>
-            )}
-          </Pressable>
+          <LibraryButton thumbnailUri={latestUri} onPress={pick} disabled={busy !== null} pending={busy === "pick"} />
         </View>
         {hasCamera ? (
           <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
@@ -376,5 +361,4 @@ const styles = StyleSheet.create({
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
   controls: { flexDirection: "row", alignItems: "center" },
   side: { flex: 1, alignItems: "flex-start" },
-  end: { alignItems: "flex-end" },
 });
