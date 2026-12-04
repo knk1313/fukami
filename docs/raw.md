@@ -48,3 +48,7 @@ RAWも頼んだ撮影が失敗したときは、その1枚をRAWなしで撮り�
 5. 現像した写真の向きが正しいか（縦に持って撮って、縦になるか）
 6. 現像した写真の写りが、iPhoneの普通の写真と比べて「加工されていない」と感じるか。足りなければ`RawDeveloper.Settings`の値を変える
 7. ProRAWの4800万画素の写真で、現像にかかる時間とメモリ
+
+## RAWが出ない理由を調べる
+
+カメラの準備ができたときと、撮影が失敗したときに、`[fukami]`で始まる記録をログに出します（`NSLog`）。使うカメラの名前、ProRAWに対応しているか、出てきたRAWの形式（`proraw`、`bayer`）、深度に対応しているか、選んだ形式が分かります。実機をつないで、`xcrun devicectl device process launch --console --device <udid> <bundle id>`で見ます。

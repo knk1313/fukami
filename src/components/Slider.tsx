@@ -87,11 +87,23 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
   }
 
   return (
-    <View style={{ gap: theme.spacing.xs, opacity: disabled ? 0.5 : 1 }}>
-      <Text variant="small" tone="muted" importantForAccessibility="no" accessibilityElementsHidden>
-        {label}
-      </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.spacing.m }}>
+    <View style={{ gap: 0, opacity: disabled ? 0.5 : 1 }}>
+      {/* 名前を左、今の値を右に出し、溝はその下の全幅に置く（iOS の設定の並べ方） */}
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: theme.spacing.m }}>
+        <Text variant="body" importantForAccessibility="no" accessibilityElementsHidden style={{ flexShrink: 1 }}>
+          {label}
+        </Text>
+        <Text
+          variant="small"
+          tone="muted"
+          importantForAccessibility="no"
+          accessibilityElementsHidden
+          style={{ flexShrink: 0, textAlign: "right", fontVariant: ["tabular-nums"] }}
+        >
+          {shown}
+        </Text>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
         <View
           accessible
           accessibilityRole="adjustable"
@@ -116,7 +128,8 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
           }}
           style={{ flex: 1, height: theme.hitSize, justifyContent: "center" }}
         >
-          <View pointerEvents="none" style={{ marginHorizontal: inset, height: theme.spacing.s }}>
+          {/* 幅を測るまでは隠す。パネルを切り替えた直後に、つまみが左端（値0）に一瞬出るのを防ぐ */}
+          <View pointerEvents="none" style={{ marginHorizontal: inset, height: theme.spacing.s, opacity: width > 0 ? 1 : 0 }}>
             <View style={{ flex: 1, borderRadius: theme.radius.full, backgroundColor: theme.colors.muted }} />
             <View
               style={{
@@ -135,6 +148,7 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
             style={{
               position: "absolute",
               top: (theme.hitSize - thumb) / 2,
+              opacity: width > 0 ? 1 : 0,
               left: fractionOf(value, range) * trackWidth,
               width: thumb,
               height: thumb,
@@ -145,14 +159,6 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
             }}
           />
         </View>
-        <Text
-          variant="small"
-          importantForAccessibility="no"
-          accessibilityElementsHidden
-          style={{ minWidth: theme.spacing.ll + theme.spacing.m, textAlign: "right", fontVariant: ["tabular-nums"] }}
-        >
-          {shown}
-        </Text>
       </View>
     </View>
   );

@@ -40,6 +40,8 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   private var lutFilter: CIFilter?
   private var zebraEnabled = false
   private var histogramEnabled = false
+  /** シャッターが切れてから、撮り終えるまで。新しい映像を受け取らず、止めた絵のまま見せる */
+  private var frozen = false
   /** ヒストグラムを数えたら、main の上で呼ぶ。bins は段ごとの割合、clipped は白とびの割合 */
   private var histogramHandler: (([Double], Double) -> Void)?
   private var latest: CIImage?
@@ -124,6 +126,13 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     hideIfIdle()
   }
 
+  /** ファインダーを止めるか。止めている間は、映像が届いても描き直さず、数え直さない。どのスレッドから呼んでもよい */
+  func setFrozen(_ frozen: Bool) {
+    lock.lock()
+    self.frozen = frozen
+    lock.unlock()
+  }
+
   /** ヒストグラムを数えるか。どのスレッドから呼んでもよい */
   func setHistogram(_ enabled: Bool) {
     lock.lock()
@@ -176,11 +185,14 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     lock.lock()
+    let isFrozen = frozen
     let filter = lutFilter
     let zebra = zebraEnabled
     let histogram = histogramEnabled
     let handler = histogramHandler
     lock.unlock()
+    // 止めている間は、止めた瞬間の絵のまま見せる
+    if isFrozen { return }
 
     if histogram, let handler {
       let now = CACurrentMediaTime()
@@ -304,7 +316,7 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-  /** main の上で呼ばれる。最後に届いた映像を、縦横比を保って真ん中に描く（previewLayer の resizeAspect と同じ） */
+  /** main の上で呼ばれる。最後に届いた映像を、縦横比を保ち、画面いっぱいに（はみ出す分は切って）真ん中に描く（previewLayer の resizeAspectFill と同じ） */
   func draw(in view: MTKView) {
     lock.lock()
     let image = latest
@@ -316,7 +328,7 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     let size = view.drawableSize
     let extent = image.extent
     guard extent.width > 0, extent.height > 0, size.width > 0, size.height > 0 else { return }
-    let scale = min(size.width / extent.width, size.height / extent.height)
+    let scale = max(size.width / extent.width, size.height / extent.height)
     let fitted = image
       .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
       .transformed(by: CGAffineTransform(scaleX: scale, y: scale))

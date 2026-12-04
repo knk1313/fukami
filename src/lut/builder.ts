@@ -29,6 +29,10 @@ export interface LookParams {
   highlights: ToneTint;
   /** 黒を持ち上げて、フィルムのような眠さを出す。0〜1 */
   fade: number;
+  /** ハイライトを、なだらかに飛ばす。明るい所ほど、少しずつ抑える。0〜1 */
+  shoulder: number;
+  /** 暗部を持ち上げる。黒の一点ではなく、暗い所全体を明るくする（fade との違い）。0〜1 */
+  shadowLift: number;
 }
 
 export const neutralLook: LookParams = {
@@ -40,6 +44,8 @@ export const neutralLook: LookParams = {
   shadows: { hue: 200, amount: 0 },
   highlights: { hue: 40, amount: 0 },
   fade: 0,
+  shoulder: 0,
+  shadowLift: 0,
 };
 
 /** 値の範囲。画面の調整と、読み込んだ値の検査に使う */
@@ -50,10 +56,23 @@ export const lookRanges = {
   contrast: [-1, 1],
   saturation: [-1, 1],
   fade: [0, 1],
+  shoulder: [0, 1],
+  shadowLift: [0, 1],
   toneAmount: [0, 1],
 } as const;
 
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
+/** ハイライトを抑え始める明るさ */
+const SHOULDER_FROM = 0.5;
+/** shoulder が1のとき、真っ白をどれだけ下げるか */
+const SHOULDER_MAX = 0.15;
+/** shadowLift が1のとき、黒をどれだけ持ち上げるか（明るくなるほど効きが弱まる） */
+const SHADOW_LIFT_MAX = 0.1;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -99,6 +118,13 @@ export function applyLook(params: LookParams, input: Rgb): [number, number, numb
   // 2. コントラスト（0.5を中心に、傾きを変える）
   const k = 1 + params.contrast;
   c = c.map((v) => clamp01(0.5 + (v - 0.5) * k)) as [number, number, number];
+
+  // 2.5 ハイライトのなだらかな飛びと、暗部の持ち上げ（見た目の値のまま、なめらかな重みで足し引きする）
+  c = c.map((v) => {
+    const shoulderWeight = smoothstep(SHOULDER_FROM, 1, v);
+    const lifted = v + params.shadowLift * SHADOW_LIFT_MAX * (1 - v) ** 2;
+    return clamp01(lifted - params.shoulder * SHOULDER_MAX * shoulderWeight);
+  }) as [number, number, number];
 
   // 3. 彩度（明るさを保ったまま、灰色との距離を変える）
   const y = luma(c);

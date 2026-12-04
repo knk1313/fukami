@@ -1,3 +1,20 @@
+import { cropRatio, type CropKind } from "../lut/crop";
+
+/** 局所コントラストの強さ。clarity が1のとき、細かい明暗を何倍にするか */
+export const CLARITY_GAIN = 1.5;
+/** 光のにじみの強さ。glow が1のとき、集めた光を何倍にして足すか */
+export const GLOW_GAIN = 0.9;
+/** 光のにじみを集める半径。soft の「大きくぼかす所の目安」（softFrom）の何倍か */
+export const GLOW_RADIUS_PER_SOFT_FROM = 0.8;
+/** 周辺減光の強さ。vignette が1のとき、四隅をどれだけ暗くするか（割合） */
+export const VIGNETTE_MAX = 0.55;
+/** 周辺減光を始める位置。真ん中（0）から四隅（1）までの距離の割合 */
+export const VIGNETTE_FROM = 0.35;
+/** 粒子の強さ。grain が1のとき、明るさ（0〜1）にどれだけの幅でノイズを足すか */
+export const GRAIN_MAX = 0.2;
+/** 粒子の1粒の大きさ。写真の長い辺に対する割合（4032pxで約2.4px） */
+export const GRAIN_SIZE_RATIO = 0.0006;
+
 /** 玉ぼけにし始める明るさ（sRGB の輝度、0〜1） */
 export const HIGHLIGHT_FROM = 0.8;
 /** 真っ白な所の光を、ぼかす前に何倍足すか。0 なら玉ぼけにしない */
@@ -35,11 +52,26 @@ uniform float cocLimit;
 uniform float softFrom;
 uniform float depthScale;
 uniform float depthOffset;
+uniform float vignette;
+uniform float clarity;
+uniform float glow;
+uniform float grain;
+uniform float grainSize;
+uniform float frameCx;
+uniform float frameCy;
+uniform float frameRadius;
 
 const int SAMPLES = 48;
 // 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光にしてから集める（JS の highlightBoost と同じ）
 const float HIGHLIGHT_FROM = ${HIGHLIGHT_FROM.toFixed(4)};
 const float HIGHLIGHT_GAIN = ${HIGHLIGHT_GAIN.toFixed(4)};
+// 効果の強さの目盛り（JS の定数と同じ値を渡す）
+const float CLARITY_GAIN = ${CLARITY_GAIN.toFixed(4)};
+const float GLOW_GAIN = ${GLOW_GAIN.toFixed(4)};
+const float GLOW_RADIUS_PER_SOFT_FROM = ${GLOW_RADIUS_PER_SOFT_FROM.toFixed(4)};
+const float VIGNETTE_MAX = ${VIGNETTE_MAX.toFixed(4)};
+const float VIGNETTE_FROM = ${VIGNETTE_FROM.toFixed(4)};
+const float GRAIN_MAX = ${GRAIN_MAX.toFixed(4)};
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
 
@@ -109,6 +141,21 @@ float4 bokeh(float2 p, float coc) {
   return toColor(sum / total);
 }
 
+// 光のにじみ。soft（少しぼかした写真）の明るい所を、まわりの8方向から集めて、スクリーンで重ねる
+float3 glowAt(float2 p) {
+  float radius = softFrom * GLOW_RADIUS_PER_SOFT_FROM;
+  float3 sum = float3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    float2 q = p + float2(cos(a), sin(a)) * radius;
+    float3 c = float3(soft.eval(q).rgb);
+    float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    sum += c * smoothstep(HIGHLIGHT_FROM, 1.0, luma);
+  }
+  // 光は、少し暖かい色でにじませる
+  return sum / 8.0 * float3(1.0, 0.93, 0.86);
+}
+
 half4 main(float2 p) {
   half4 color = photo.eval(p);
   if (hasDepth > 0.5) {
@@ -119,7 +166,34 @@ half4 main(float2 p) {
   }
   half a = max(color.a, 0.0001);
   half3 rgb = color.rgb / a;
+
+  // 局所コントラスト：写真と、少しぼかした写真の差（細かい明暗）を強める
+  if (clarity > 0.0) {
+    half4 s = soft.eval(p);
+    half3 base = s.rgb / max(s.a, 0.0001);
+    rgb = clamp(rgb + (rgb - base) * half(clarity * CLARITY_GAIN), 0.0, 1.0);
+  }
+  // 光のにじみ：LUTを当てる前の光に足す
+  if (glow > 0.0) {
+    float3 g = glowAt(p) * glow * GLOW_GAIN;
+    rgb = half3(1.0 - (1.0 - float3(rgb)) * (1.0 - clamp(g, 0.0, 1.0)));
+  }
+
   half3 graded = mix(rgb, lookup(rgb), half(lutStrength));
+
+  // 周辺減光：切り出した後の画面の真ん中から、四隅に向かって暗くする
+  if (vignette > 0.0) {
+    float d = distance(p, float2(frameCx, frameCy)) / max(frameRadius, 1.0);
+    graded *= half(1.0 - vignette * VIGNETTE_MAX * smoothstep(VIGNETTE_FROM, 1.0, d));
+  }
+  // フィルムの粒子：明るさの真ん中で強く、白と黒では弱く足す
+  if (grain > 0.0) {
+    float2 cell = floor(p / max(grainSize, 1.0));
+    float n = fract(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    float luma = dot(float3(graded), float3(0.2126, 0.7152, 0.0722));
+    float amount = grain * GRAIN_MAX * (1.0 - 0.6 * abs(luma * 2.0 - 1.0));
+    graded = clamp(graded + half(n * amount), 0.0, 1.0);
+  }
   return half4(graded * color.a, color.a);
 }
 `;
@@ -187,10 +261,47 @@ export interface LookUniforms {
   focusRange: number;
   /** ぼけの強さ。0〜1 */
   blurAmount: number;
+  /** 四隅の暗さ。0〜1 */
+  vignette: number;
+  /** 局所コントラスト。0〜1 */
+  clarity: number;
+  /** 光のにじみ。0〜1 */
+  glow: number;
+  /** 粒子。0〜1 */
+  grain: number;
+  /** 切り出し。仕上がりの画面の真ん中と大きさを決める（周辺減光に使う） */
+  crop: CropKind;
+}
+
+/** 写真の中の、切り出す四角（写真の画素） */
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 切り出す四角。写真の向きに合わせて、長い辺 ÷ 短い辺が比になるように、真ん中から切る。
+ * 比より細長い写真は長い辺を、そうでない写真は短い辺を、切り縮める
+ */
+export function cropRect(width: number, height: number, crop: CropKind): CropRect {
+  const ratio = cropRatio(crop);
+  if (ratio === null) return { x: 0, y: 0, width, height };
+  const landscape = width >= height;
+  const [long, short] = landscape ? [width, height] : [height, width];
+  const cropShort = Math.min(short, Math.round(long / ratio));
+  const cropLong = Math.min(long, Math.round(cropShort * ratio));
+  const w = landscape ? cropLong : cropShort;
+  const h = landscape ? cropShort : cropLong;
+  return { x: Math.round((width - w) / 2), y: Math.round((height - h) / 2), width: w, height: h };
 }
 
 /** 写真ごとに決まる、シェーダーの値 */
 export interface LookFrame {
+  /** 写真の大きさ（画素） */
+  width: number;
+  height: number;
   /** 写真の長い辺（画素） */
   longSide: number;
   depthScale: DepthScale;
@@ -206,6 +317,7 @@ export function cocParams(u: Pick<LookUniforms, "blurAmount">, longSide: number)
 export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
   const { cocPerUnit, cocLimit } = cocParams(u, frame.longSide);
   const softFrom = SOFT_FROM_SIGMAS * SOFT_SIGMA_RATIO * frame.longSide;
+  const rect = cropRect(frame.width, frame.height, u.crop);
   return [
     u.lutSize,
     u.lutStrength,
@@ -217,6 +329,14 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
     softFrom,
     frame.depthScale.scale,
     frame.depthScale.offset,
+    u.vignette,
+    u.clarity,
+    u.glow,
+    u.grain,
+    GRAIN_SIZE_RATIO * frame.longSide,
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+    Math.hypot(rect.width, rect.height) / 2,
   ];
 }
 

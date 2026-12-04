@@ -1,6 +1,7 @@
-import { Banner, Button, EmptyState, Stack, Text } from "@knk1313/mobile-foundation";
+import { EmptyState, Text } from "@knk1313/mobile-foundation";
+import { Canvas, Group, Path, RoundedRect } from "@shopify/react-native-skia";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View, type GestureResponderEvent } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
@@ -11,19 +12,18 @@ import FukamiDepth, {
   type LoadedPhoto,
   type RawFormat,
 } from "../../modules/fukami-depth";
-import { CameraControlPanel } from "../components/CameraControlPanel";
+import type { CameraKind } from "../components/CameraIcon";
+import { CameraPicker, type CameraOption } from "../components/CameraPicker";
 import { Capsule } from "../components/Capsule";
+import { GridGuide } from "../components/GridGuide";
 import { Histogram } from "../components/Histogram";
-import { ChoiceChips } from "../components/ChoiceChips";
-import { OverlayPanel } from "../components/OverlayPanel";
 import { Shutter } from "../components/Shutter";
-import { ValueChip } from "../components/ValueChip";
-import { autoControls, chipTexts, type CameraControls, type ControlKind } from "../features/exposure";
+import { ToastView, useToast } from "../components/Toast";
+import { autoControls, type CameraControls } from "../features/exposure";
 import { createHistogramFeed } from "../features/histogram";
-import { lookName, NO_LOOK_ID, viewfinderLut } from "../features/viewfinderLook";
-import { lookPresets } from "../lut";
-import { pickPhoto } from "../features/photo";
-import { useShutterSound } from "../features/settings";
+import { lookName, NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut } from "../features/viewfinderLook";
+import { cropRatio, lookPresets } from "../lut";
+import { latestPhotoUriAsync, pickPhoto } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
 
 export interface CaptureScreenProps {
@@ -33,35 +33,36 @@ export interface CaptureScreenProps {
   onPhoto: (photo: LoadedPhoto, lookId?: string) => void;
 }
 
-/** 札を触ると開く面。露出などの値か、写り */
-type OpenPanel = ControlKind | "look";
+/**
+ * ファインダーの範囲。選んだフィルターが切り出す比（長い辺 ÷ 短い辺）なら、その縦長の四角を、箱の中に収まる最大の大きさで真ん中に置く。
+ * 余った所は黒帯になる。切り出さないときは、箱いっぱい。向きは、アプリが縦向きだけなので、縦長で決める
+ */
+function viewfinderFrame(box: { width: number; height: number }, lookId: string | null) {
+  const ratio = cropRatio(lookPresets.find((p) => p.id === lookId)?.effects.crop ?? null);
+  if (ratio === null || box.width === 0 || box.height === 0) return StyleSheet.absoluteFill;
+  const height = Math.min(box.height, box.width * ratio);
+  const width = height / ratio;
+  return { position: "absolute", left: (box.width - width) / 2, top: (box.height - height) / 2, width, height } as const;
+}
 
-const LOOK_CHOICES = lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description }));
+/** 撮る画面で選べるカメラ。先頭の iPhone は、フィルターを当てない */
+const CAMERAS: readonly CameraOption[] = [
+  { id: NO_LOOK_ID, name: NO_LOOK_NAME, kind: "iphone" },
+  ...lookPresets.map((p) => ({ id: p.id, name: p.name, kind: p.id as CameraKind })),
+];
 
 type CameraState =
   | { status: "starting" }
   | {
       status: "ready";
       depthSupported: boolean;
-      soundSuppressible: boolean;
       rawFormat: RawFormat;
-      /** 撮る深度の大きさ（例：768×576）。実機で、一番大きい深度で撮れているかを見るため */
-      depthSize: string | null;
       /** 撮る前に変えられる範囲（docs/capture.md） */
       ranges: CameraControlRanges;
       /** ファインダーに写りを当てられるか。ゼブラとヒストグラムも、これが true のときだけ使える */
       lutSupported: boolean;
     }
   | { status: "error"; message: string };
-
-/** 札の読み上げ。札の短い名前の代わりに伝える */
-const CHIP_NAMES: Record<ControlKind, string> = {
-  iso: "ISO感度",
-  shutter: "シャッター速度",
-  whiteBalance: "ホワイトバランス",
-  bias: "露出補正",
-  focus: "ピント",
-};
 
 /** 触った所に出す輪の直径と、固定しないときに輪を消すまでの時間（ミリ秒） */
 const FOCUS_RING = 64;
@@ -81,24 +82,37 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
   const cameraRef = useRef<DepthCameraViewRef>(null);
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [shutterSound, setShutterSound] = useShutterSound();
+  const { toast, show, hide } = useToast();
   // RAWで撮れなかったときの理由（以後は普通の写真で撮る）。撮れたときは null
   const [rawSkipped, setRawSkipped] = useState<string | null>(null);
   // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
-  const [controls, setControls] = useState<CameraControls>(autoControls);
+  const [controls] = useState<CameraControls>(autoControls);
   const [status, setStatus] = useState<CameraStatusEvent | null>(null);
-  const [openControl, setOpenControl] = useState<OpenPanel | null>(null);
   // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
   const [lookId, setLookId] = useState<string | null>(initialLookId ?? null);
   const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
   // 白とびを撮る前に確かめる道具（docs/capture.md）。ヒストグラムは最初から出し、ゼブラは入れたときだけ重ねる
-  const [histogramOn, setHistogramOn] = useState(true);
-  const [zebraOn, setZebraOn] = useState(false);
+  const [histogramOn] = useState(false);
+  const [zebraOn] = useState(false);
+  const [gridOn, setGridOn] = useState(true);
   const [histogramFeed] = useState(createHistogramFeed);
   // 触った所に出す輪。固定したときは消さずに残す
+  // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const { width: windowWidth } = useWindowDimensions();
   const [focusMark, setFocusMark] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const hasCamera = Platform.OS === "ios";
+  // 写真のライブラリの、いちばん新しい写真。「写真から選ぶ」のサムネイルにする。撮る画面を開くたびに読み直す
+  const [latestUri, setLatestUri] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    latestPhotoUriAsync().then((uri) => {
+      if (alive) setLatestUri(uri);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!focusMark || focusMark.locked) return;
@@ -110,10 +124,6 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
 
   // 触ったらそこに合わせ、長押しなら合わせた後で固定する。調整を開いているときは、閉じるだけにする
   function focusAt(e: GestureResponderEvent, lock: boolean) {
-    if (openControl !== null) {
-      setOpenControl(null);
-      return;
-    }
     const { locationX: x, locationY: y } = e.nativeEvent;
     setFocusMark({ x, y, locked: lock });
     cameraRef.current?.focusAtAsync(x, y, lock).catch(() => {
@@ -123,12 +133,12 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
 
   async function run(kind: "capture" | "pick", task: () => Promise<LoadedPhoto | null>) {
     setBusy(kind);
-    setError(null);
+    hide();
     try {
       const photo = await task();
       if (photo) onPhoto(photo, lookId ?? undefined);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      show({ tone: "danger", title: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(null);
     }
@@ -151,246 +161,251 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
     });
 
   const pick = () => run("pick", pickPhoto);
-  // 音を消したいのに、iOS が消すのを許さない端末では、鳴ることを先に伝える
-  const soundStaysOn = !shutterSound && camera.status === "ready" && !camera.soundSuppressible;
-  // 写真の元（RAWの形式）と、深度の有無。RAWで撮れなかった後は「RAWなし」にする
-  const depthLabel =
-    camera.status === "ready"
-      ? `${RAW_LABELS[rawSkipped === null ? camera.rawFormat : "none"]}・${
-          camera.depthSupported
-            ? `深度あり${camera.depthSize ? ` ${camera.depthSize}` : ""}`
-            : "深度なし・色の変換だけ"
-        }`
-      : null;
+  // 状態のお知らせは、画面に居座らせず、変わったときだけトーストで出す
+  const cameraError = camera.status === "error" ? camera.message : null;
+  useEffect(() => {
+    if (cameraError) show({ tone: "danger", title: cameraError });
+  }, [cameraError, show]);
+  // RAWで撮れなかったときは、撮った直後に理由を知らせる
+  useEffect(() => {
+    if (rawSkipped !== null) {
+      show({
+        tone: "info",
+        title: "この機種では、深度を残したままRAWで撮れませんでした",
+        detail: `深度を残すために、iPhoneが仕上げた写真を元にしています（${rawSkipped}）。`,
+      });
+    }
+  }, [rawSkipped, show]);
+  const lookKey = lookId ?? NO_LOOK_ID;
+  const frame = viewfinderFrame(box, lookId);
+  const rawLabel =
+    camera.status === "ready" && rawSkipped === null && camera.rawFormat !== "none" ? RAW_LABELS[camera.rawFormat] : null;
+  const depthOn = camera.status === "ready" && camera.depthSupported;
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      <View
-        style={[
-          styles.fill,
-          {
-            marginHorizontal: theme.spacing.s,
-            borderRadius: theme.frameRadius,
-            overflow: "hidden",
-            backgroundColor: theme.stage.sheet,
-          },
-        ]}
-      >
+      {/* 上の列：グリッドの切り替えと、RAW・深度の状態 */}
+      <View style={[styles.bar, { paddingHorizontal: theme.spacing.s }]}>
         {hasCamera ? (
-          <DepthCameraView
-            ref={cameraRef}
-            style={styles.fill}
-            shutterSoundEnabled={shutterSound}
-            onCameraReady={({ nativeEvent }) => {
-              // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
-              setRawSkipped(null);
-              // 前に開いていたときのヒストグラムを出さない
-              histogramFeed.push(null);
-              setCamera({
-                status: "ready",
-                depthSupported: nativeEvent.depthSupported,
-                soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
-                rawFormat: nativeEvent.rawFormat,
-                depthSize: nativeEvent.depthFormat?.match(/\d+×\d+/)?.[0] ?? null,
-                ranges: nativeEvent.controls,
-                lutSupported: nativeEvent.viewfinderLutSupported,
-              });
-            }}
-            manualExposure={controls.manualExposure}
-            exposureBias={controls.exposureBias}
-            whiteBalance={controls.whiteBalance}
-            lensPosition={controls.lensPosition}
-            viewfinderLut={lut}
-            histogramEnabled={histogramOn}
-            zebraEnabled={zebraOn}
-            onHistogram={({ nativeEvent }) => {
-              // 切った後に届いた分は使わない（入れ直したときに古い形を出さないため）
-              if (histogramOn) histogramFeed.push(nativeEvent);
-            }}
-            onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
-            onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
-          />
-        ) : (
-          <View style={[styles.fill, styles.center]}>
-            <EmptyState
-              title="この端末では、まだ撮れません"
-              description="Android の撮影と深度の取得は、これから作ります。ライブラリの写真に色の変換を当てられます。"
-            />
-          </View>
-        )}
-        {camera.status === "ready" && camera.ranges.pointOfInterest ? (
           <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityRole="button"
-            accessibilityLabel="ファインダー"
-            accessibilityHint="触るとそこにピントと露出を合わせ、長押しで固定します"
-            delayLongPress={LOCK_PRESS_MS}
-            onPress={(e) => focusAt(e, false)}
-            onLongPress={(e) => focusAt(e, true)}
-          />
-        ) : null}
-        {focusMark ? (
-          <View
-            pointerEvents="none"
-            style={[
-              styles.ring,
-              {
-                left: focusMark.x - FOCUS_RING / 2,
-                top: focusMark.y - FOCUS_RING / 2,
-                width: FOCUS_RING,
-                height: FOCUS_RING,
+            accessibilityRole="switch"
+            accessibilityLabel="グリッド"
+            aria-checked={gridOn}
+            onPress={() => setGridOn(!gridOn)}
+            style={styles.barSide}
+          >
+            <View
+              style={{
+                width: 32,
+                height: 32,
                 borderRadius: theme.radius.full,
-                borderColor: theme.colors.foreground,
-              },
-            ]}
-          />
-        ) : null}
-        <View pointerEvents="box-none" style={[styles.top, { top: theme.spacing.m, gap: theme.spacing.s }]}>
-          {depthLabel ? <Capsule>{depthLabel}</Capsule> : null}
-          {camera.status === "ready" ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              accessibilityLabel="撮る前の設定"
-              contentContainerStyle={{ gap: theme.spacing.s, paddingHorizontal: theme.spacing.m }}
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: gridOn ? theme.stage.selected : theme.colors.muted,
+              }}
             >
-              {chipTexts(status).map((chip) => (
-                <ValueChip
-                  key={chip.kind}
-                  label={chip.label}
-                  value={chip.value}
-                  auto={chip.auto}
-                  selected={openControl === chip.kind}
-                  accessibilityLabel={CHIP_NAMES[chip.kind]}
-                  onPress={() => setOpenControl(openControl === chip.kind ? null : chip.kind)}
-                />
-              ))}
-              {camera.lutSupported ? (
-                <ValueChip
-                  label="写り"
-                  value={lookName(lookId ?? NO_LOOK_ID)}
-                  auto={false}
-                  selected={openControl === "look"}
-                  accessibilityLabel="写り"
-                  onPress={() => setOpenControl(openControl === "look" ? null : "look")}
-                />
-              ) : null}
-              {camera.lutSupported ? (
-                <ValueChip
-                  label="ヒスト"
-                  value={histogramOn ? "オン" : "オフ"}
-                  auto={false}
-                  selected={histogramOn}
-                  toggle
-                  accessibilityLabel="ヒストグラム"
-                  onPress={() => {
-                    // 入れたときは、前の値を消してから新しい値を待つ（古い形を出さないため）
-                    if (!histogramOn) histogramFeed.push(null);
-                    setHistogramOn(!histogramOn);
-                  }}
-                />
-              ) : null}
-              {camera.lutSupported ? (
-                <ValueChip
-                  label="ゼブラ"
-                  value={zebraOn ? "オン" : "オフ"}
-                  auto={false}
-                  selected={zebraOn}
-                  toggle
-                  accessibilityLabel="ゼブラ"
-                  onPress={() => setZebraOn(!zebraOn)}
-                />
-              ) : null}
-            </ScrollView>
-          ) : null}
-          {locked ? <Capsule>AE/AFロック</Capsule> : null}
-          {camera.status === "ready" && camera.lutSupported && histogramOn ? (
-            <View style={{ alignSelf: "flex-end", marginRight: theme.spacing.m }}>
-              <Histogram feed={histogramFeed} />
+              <GridIcon color={gridOn ? theme.stage.selectedForeground : theme.stage.selected} />
             </View>
+          </Pressable>
+        ) : (
+          <View style={styles.barSide} />
+        )}
+        <View style={{ flexDirection: "row", gap: theme.spacing.s, alignItems: "center" }}>
+          {hasCamera && camera.status === "ready" ? (
+            <>
+              <StatusBadge label={rawLabel ?? "RAW"} off={rawLabel === null} />
+              <StatusBadge label="深度" off={!depthOn} />
+            </>
           ) : null}
         </View>
-        {camera.status === "ready" && openControl === "look" ? (
-          <OverlayPanel
-            title="写り"
-            onClose={() => setOpenControl(null)}
-            style={[styles.panel, { left: theme.spacing.s, right: theme.spacing.s, bottom: theme.spacing.s }]}
-          >
-            <ChoiceChips
-              choices={LOOK_CHOICES}
-              value={lookId ?? NO_LOOK_ID}
-              onChange={setLookId}
-              accessibilityLabel="ファインダーの写り"
+        <View style={styles.barSide} />
+      </View>
+
+      {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする */}
+      <View
+        style={{ width: "100%", height: (windowWidth * 4) / 3, flexShrink: 1, overflow: "hidden" }}
+        onLayout={(e) => setBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+      >
+        <View style={frame}>
+          {hasCamera ? (
+            <DepthCameraView
+              ref={cameraRef}
+              style={StyleSheet.absoluteFill}
+              onCameraReady={({ nativeEvent }) => {
+                // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
+                setRawSkipped(null);
+                // 前に開いていたときのヒストグラムを出さない
+                histogramFeed.push(null);
+                setCamera({
+                  status: "ready",
+                  depthSupported: nativeEvent.depthSupported,
+                  rawFormat: nativeEvent.rawFormat,
+                  ranges: nativeEvent.controls,
+                  lutSupported: nativeEvent.viewfinderLutSupported,
+                });
+              }}
+              manualExposure={controls.manualExposure}
+              exposureBias={controls.exposureBias}
+              whiteBalance={controls.whiteBalance}
+              lensPosition={controls.lensPosition}
+              viewfinderLut={lut}
+              histogramEnabled={histogramOn}
+              zebraEnabled={zebraOn}
+              onHistogram={({ nativeEvent }) => {
+                // 切った後に届いた分は使わない（入れ直したときに古い形を出さないため）
+                if (histogramOn) histogramFeed.push(nativeEvent);
+              }}
+              onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
+              onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
             />
-            <Text variant="caption" tone="muted">
-              選んだ写りは、撮った後の仕上げる画面でも最初の写りになります。
-            </Text>
-          </OverlayPanel>
-        ) : null}
-        {camera.status === "ready" && openControl !== null && openControl !== "look" ? (
-          <CameraControlPanel
-            kind={openControl}
-            ranges={camera.ranges}
-            status={status}
-            controls={controls}
-            onChange={setControls}
-            onClose={() => setOpenControl(null)}
-            style={[styles.panel, { left: theme.spacing.s, right: theme.spacing.s, bottom: theme.spacing.s }]}
-          />
+          ) : (
+            <View style={[styles.fill, styles.center]}>
+              <EmptyState
+                title="この端末では、まだ撮れません"
+                description="Android の撮影と深度の取得は、これから作ります。ライブラリの写真に色の変換を当てられます。"
+              />
+            </View>
+          )}
+          {hasCamera && gridOn ? <GridGuide /> : null}
+          {camera.status === "ready" && camera.ranges.pointOfInterest ? (
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              accessibilityRole="button"
+              accessibilityLabel="ファインダー"
+              accessibilityHint="触るとそこにピントと露出を合わせ、長押しで固定します"
+              delayLongPress={LOCK_PRESS_MS}
+              onPress={(e) => focusAt(e, false)}
+              onLongPress={(e) => focusAt(e, true)}
+            />
+          ) : null}
+          {focusMark ? (
+            <View
+              pointerEvents="none"
+              style={[
+                styles.ring,
+                {
+                  left: focusMark.x - FOCUS_RING / 2,
+                  top: focusMark.y - FOCUS_RING / 2,
+                  width: FOCUS_RING,
+                  height: FOCUS_RING,
+                  borderRadius: theme.radius.full,
+                  borderColor: theme.colors.foreground,
+                },
+              ]}
+            />
+          ) : null}
+        </View>
+        <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
+          {locked ? <Capsule>AE/AFロック</Capsule> : null}
+          {lookKey !== NO_LOOK_ID ? <Capsule>{lookName(lookKey)}</Capsule> : null}
+        </View>
+        {camera.status === "ready" && camera.lutSupported && histogramOn ? (
+          <View style={{ position: "absolute", top: theme.spacing.s, right: theme.spacing.s }}>
+            <Histogram feed={histogramFeed} />
+          </View>
         ) : null}
       </View>
 
-      <Stack padding="m" gap="m">
-        {camera.status === "error" ? <Banner tone="danger" title={camera.message} /> : null}
-        {soundStaysOn ? (
-          <Banner tone="info" title="この端末では、シャッター音を消せません">
-            <Text variant="small">
-              日本や韓国などの、撮るときに音を鳴らす決まりのある地域の端末と、iOS 18 より前では、iOS が音を鳴らします。
-            </Text>
-          </Banner>
-        ) : null}
-        {rawSkipped !== null ? (
-          <Banner tone="info" title="この機種では、深度を残したままRAWで撮れませんでした">
-            <Text variant="small">深度を残すために、iPhoneが仕上げた写真を元にしています（{rawSkipped}）。</Text>
-          </Banner>
-        ) : null}
-        {error ? <Banner tone="danger" title={error} /> : null}
+      {/* カメラの選択。横にスクロールして、真ん中に止まったものを選ぶ。最初は iPhone（フィルターなし） */}
+      {hasCamera ? (
+        <View style={{ marginTop: theme.spacing.m }}>
+          <CameraPicker
+            options={CAMERAS}
+            value={lookKey}
+            onChange={setLookId}
+            iconWidth={76}
+            scroll
+            accessibilityLabel="カメラ"
+          />
+        </View>
+      ) : null}
 
+      {/* 下の列：写真から選ぶ、シャッター */}
+      <View style={[styles.controls, styles.fill, { paddingHorizontal: theme.spacing.l }]}>
+        <View style={styles.side}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="写真から選ぶ"
+            aria-disabled={busy !== null}
+            aria-busy={busy === "pick"}
+            disabled={busy !== null}
+            onPress={pick}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: theme.radius.lg,
+              borderWidth: 1.5,
+              borderColor: theme.stage.selected,
+              backgroundColor: theme.colors.muted,
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              opacity: busy !== null ? 0.5 : 1,
+            }}
+          >
+            {latestUri ? (
+              <Image source={{ uri: latestUri }} accessibilityIgnoresInvertColors style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+            ) : (
+              <Text variant="caption">{busy === "pick" ? "読込中" : "写真"}</Text>
+            )}
+          </Pressable>
+        </View>
         {hasCamera ? (
-          <View style={styles.controls}>
-            <View style={styles.side}>
-              <Button variant="ghost" onPress={pick} disabled={busy !== null} pending={busy === "pick"} pendingLabel="読み込み中">
-                写真から選ぶ
-              </Button>
-            </View>
-            <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
-            <View style={[styles.side, styles.end]}>
-              <Button
-                variant="ghost"
-                accessibilityRole="switch"
-                accessibilityLabel="シャッター音"
-                accessibilityState={{ checked: shutterSound }}
-                onPress={() => setShutterSound(!shutterSound)}
-              >
-                {shutterSound ? "音あり" : "音なし"}
-              </Button>
-            </View>
-          </View>
-        ) : (
-          <Button variant="primary" size="lg" onPress={pick} disabled={busy !== null} pending={busy === "pick"} pendingLabel="読み込み中">
-            写真から選ぶ
-          </Button>
-        )}
-      </Stack>
+          <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
+        ) : null}
+        {/* シャッターを真ん中に保つため、右にも同じ幅の場所を取る */}
+        <View style={styles.side} />
+      </View>
+      <ToastView toast={toast} onHide={hide} />
     </SafeAreaView>
+  );
+}
+
+/** RAW と深度の状態を、上の列に出す小さな札。使えないものは、打ち消し線で示す */
+function StatusBadge({ label, off }: { label: string; off: boolean }) {
+  const theme = useStageTheme();
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${label}${off ? "なし" : "あり"}`}
+      style={{
+        paddingHorizontal: theme.spacing.s,
+        paddingVertical: 3,
+        borderRadius: theme.radius.md,
+        backgroundColor: off ? "transparent" : theme.colors.muted,
+        borderWidth: off ? 1.5 : 0,
+        borderColor: theme.colors.border,
+      }}
+    >
+      <Text
+        variant="caption"
+        tone={off ? "muted" : "default"}
+        style={{ fontWeight: theme.fontWeight.medium, textDecorationLine: off ? "line-through" : "none" }}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** グリッドの絵（外枠と、縦横2本ずつの線）。Skia で描く */
+function GridIcon({ color }: { color: string }) {
+  return (
+    <Canvas style={{ width: 17, height: 17 }} pointerEvents="none">
+      <Group transform={[{ scale: 17 / 22 }]}>
+        <RoundedRect x={2.5} y={2.5} width={17} height={17} r={3} style="stroke" strokeWidth={1.8} color={color} />
+        <Path path="M8.2 2.5v17M13.8 2.5v17M2.5 8.2h17M2.5 13.8h17" style="stroke" strokeWidth={1.8} color={color} />
+      </Group>
+    </Canvas>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  top: { position: "absolute", left: 0, right: 0 },
-  panel: { position: "absolute" },
+  bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  barSide: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },
   ring: { position: "absolute", borderWidth: 1.5 },
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
   controls: { flexDirection: "row", alignItems: "center" },

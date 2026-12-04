@@ -8,7 +8,7 @@ describe("viewfinderLut", () => {
   });
 
   it("仕上げる画面と同じ計算で、33の格子のLUTを作る", () => {
-    const preset = lookPresets.find((p) => p.id === "soft-negative")!;
+    const preset = lookPresets.find((p) => p.id === "contax-t2")!;
     const lut = viewfinderLut(preset.id)!;
     expect(lut.size).toBe(33);
     expect(lut.data).toHaveLength(33 * 33 * 33 * 3);
@@ -17,10 +17,11 @@ describe("viewfinderLut", () => {
   });
 
   it("同じ写りでは、同じものを返す（ネイティブに渡し直さないため）", () => {
-    expect(viewfinderLut("mono")).toBe(viewfinderLut("mono"));
+    expect(viewfinderLut("leica-m6")).toBe(viewfinderLut("leica-m6"));
   });
 
-  it("札には写りの名前を出す", () => {
-    expect(lookName(NO_LOOK_ID)).toBe("そのまま");
+  it("札にはフィルターの名前を出す。カメラの名前は英語のまま", () => {
+    expect(lookName(NO_LOOK_ID)).toBe("iPhone");
+    expect(lookName("contax-t2")).toBe("Contax T2");
   });
 });

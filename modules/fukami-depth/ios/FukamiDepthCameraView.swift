@@ -24,7 +24,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   // 以下は sessionQueue の上だけで触る
   private var configured = false
   private var depthEnabled = false
-  private var shutterSoundEnabled = true
   private var raw: RawChoice?
   /** RAWで撮れなかったときの、AVFoundation の理由。以後は深度を優先して、普通の写真だけで撮る */
   private var rawFailure: String?
@@ -75,7 +74,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     previewLayer = AVCaptureVideoPreviewLayer(session: session)
     super.init(appContext: appContext)
     clipsToBounds = true
-    previewLayer.videoGravity = .resizeAspect
+    previewLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(previewLayer)
     addSubview(viewfinder.view)
     viewfinder.setHistogramHandler { [weak self] bins, clipped in
@@ -110,16 +109,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
   }
 
-  /**
-   シャッター音を鳴らすか。false でも、iOS が消すのを許さない端末と地域（日本や韓国など）と、iOS 17 以前では鳴る。
-   消せるかは onCameraReady の shutterSoundSuppressionSupported で知らせる
-   */
-  func setShutterSoundEnabled(_ enabled: Bool) {
-    sessionQueue.async { [weak self] in
-      self?.shutterSoundEnabled = enabled
-    }
-  }
-
   private func start() {
     switch AVCaptureDevice.authorizationStatus(for: .video) {
     case .authorized:
@@ -138,6 +127,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   }
 
   private func startSession() {
+    // 前に撮って止めたままのファインダーを、動かし直す
+    unfreezeViewfinder()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       if !self.configured {
@@ -195,7 +186,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let rawKind = raw?.kind ?? "none"
     let deviceName = choice.device.localizedName
     let depthFormat = depthEnabled ? Self.describe(choice.device.activeDepthDataFormat) : nil
-    let soundSuppressible = canSuppressShutterSound()
     let viewfinderSupported = viewfinderConnected
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
@@ -205,7 +195,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "depthSupported": enabled,
         "rawFormat": rawKind,
         "device": deviceName,
-        "shutterSoundSuppressionSupported": soundSuppressible,
         "controls": controlRanges,
         "viewfinderLutSupported": viewfinderSupported,
       ]
@@ -261,6 +250,14 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     raw = chosen
     depthEnabled = photoOutput.isDepthDataDeliverySupported
     photoOutput.isDepthDataDeliveryEnabled = depthEnabled
+    // 調べるための記録。RAWが出ない理由を、実機のログで確かめる（docs/raw.md）
+    let formatNames = photoOutput.availableRawPhotoPixelFormatTypes.map {
+      AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) ? "proraw" : AVCapturePhotoOutput.isBayerRAWPixelFormat($0) ? "bayer" : "other"
+    }
+    NSLog(
+      "[fukami] device=%@ proRawSupported=%d proRawEnabled=%d rawFormats=%@ depthSupported=%d chosen=%@",
+      (session.inputs.first as? AVCaptureDeviceInput)?.device.localizedName ?? "?", photoOutput.isAppleProRAWSupported, photoOutput.isAppleProRAWEnabled,
+      formatNames.joined(separator: ","), photoOutput.isDepthDataDeliverySupported, chosen?.kind ?? "none")
   }
 
   /**
@@ -399,7 +396,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       let converted = self.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: x, y: y))
-      // 写真の外（上下の黒い所）を触ったときは、端に寄せる
+      // 念のため、0〜1の外は端に寄せる
       let point = CGPoint(x: min(max(converted.x, 0), 1), y: min(max(converted.y, 0), 1))
       self.sessionQueue.async {
         self.controls.point = point
@@ -482,6 +479,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
    */
   private func retryWithoutRaw(promise: Promise, rawFailure: String) {
     if let failure = capture(promise: promise, raw: nil, rawSkipped: rawFailure) {
+      unfreezeViewfinder()
       promise.reject(CaptureFailedException(failure))
       return
     }
@@ -517,10 +515,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
           made.isDepthDataFiltered = true
         }
         made.photoQualityPrioritization = .balanced
-        // 消せない端末で true にしないよう、撮るたびに確かめる
-        if !self.shutterSoundEnabled, #available(iOS 18.0, *), self.photoOutput.isShutterSoundSuppressionSupported {
-          made.isShutterSoundSuppressionEnabled = true
-        }
         id = made.uniqueID
         self.pending[made.uniqueID] = PendingCapture(promise: promise, usedRaw: raw != nil, rawSkipped: rawSkipped)
         self.photoOutput.capturePhoto(with: made, delegate: self)
@@ -532,6 +526,20 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       return error.localizedDescription
     }
     return nil
+  }
+
+  /** シャッターが切れる瞬間。普通のカメラのように、ファインダーをこの瞬間の絵で止める */
+  func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+    DispatchQueue.main.async { [weak self] in
+      self?.setViewfinderFrozen(true)
+    }
+  }
+
+  /** ファインダーを止める、または動かし直す。main の上で呼ぶ */
+  private func setViewfinderFrozen(_ frozen: Bool) {
+    // 映像の表示面は、接続を切ると、最後の絵のまま止まる
+    previewLayer.connection?.isEnabled = !frozen
+    viewfinder.setFrozen(frozen)
   }
 
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
@@ -581,17 +589,20 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     sessionQueue.async { [weak self] in
       guard let self, let capture = self.pending.removeValue(forKey: id) else { return }
       if let failure = error?.localizedDescription ?? capture.failure {
+        NSLog("[fukami] capture failed (usedRaw=%d): %@", capture.usedRaw, failure)
         capture.removeFiles()
         if capture.usedRaw {
           // 撮り始めた後で、RAWと一緒には撮れないと分かることもある。RAWなしで撮り直す
           self.retryWithoutRaw(promise: capture.promise, rawFailure: failure)
         } else {
+          self.unfreezeViewfinder()
           capture.promise.reject(CaptureFailedException(failure))
         }
         return
       }
       guard let processedURL = capture.processedURL else {
         capture.removeFiles()
+        self.unfreezeViewfinder()
         capture.promise.reject(CaptureFailedException("写真のデータがありません"))
         return
       }
@@ -610,15 +621,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
   }
 
-  /**
-   iOS がシャッター音を消すのを許すか。iOS 18 からの公式の設定だけを使い、システムの音を止める裏の手は使わない。
-   端末と地域の決まりで鳴らす必要がある所（日本や韓国など）では、iOS が false を返す
-   */
-  private func canSuppressShutterSound() -> Bool {
-    if #available(iOS 18.0, *) {
-      return photoOutput.isShutterSoundSuppressionSupported
+  /** 撮れなかったときに、止めたファインダーを動かし直す */
+  private func unfreezeViewfinder() {
+    DispatchQueue.main.async { [weak self] in
+      self?.setViewfinderFrozen(false)
     }
-    return false
   }
 
   private func emitError(_ message: String) {

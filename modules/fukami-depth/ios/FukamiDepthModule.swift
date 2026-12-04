@@ -38,11 +38,6 @@ public class FukamiDepthModule: Module {
     View(FukamiDepthCameraView.self) {
       Events("onCameraReady", "onCameraError", "onCameraStatus", "onHistogram")
 
-      // false なら、iOS が許す端末でシャッター音を消す
-      Prop("shutterSoundEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
-        view.setShutterSoundEnabled(enabled)
-      }
-
       // 撮る前の露出・ホワイトバランス・ピント（docs/capture.md）。null は端末に任せる
       Prop("manualExposure") { (view: FukamiDepthCameraView, value: ManualExposure?) in
         view.setManualExposure(value)

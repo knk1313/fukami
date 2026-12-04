@@ -1,3 +1,4 @@
+import { noZoom, type Zoom } from "../features/zoomMath";
 import {
   AlphaType,
   ColorType,
@@ -8,12 +9,19 @@ import {
   TileMode,
   type SkCanvas,
   type SkImage,
-  type SkPicture,
   type SkRuntimeEffect,
 } from "@shopify/react-native-skia";
 
 import type { LutTexture } from "../lut/texture";
-import { lookShaderSource, lookUniforms, SOFT_SIGMA_RATIO, type DepthScale, type LookUniforms } from "./lookShader";
+import {
+  cropRect,
+  lookShaderSource,
+  lookUniforms,
+  SOFT_SIGMA_RATIO,
+  type CropRect,
+  type DepthScale,
+  type LookUniforms,
+} from "./lookShader";
 
 /** soft の写真は、縮めてから作る（速さとメモリのため）。大きくぼかす所でしか使わないので、引き伸ばしても目立たない */
 const SOFT_SCALE = 0.5;
@@ -122,7 +130,7 @@ export function drawLook(canvas: SkCanvas, images: LookImages, lut: SkImage, uni
   const lutShader = lut.makeShaderOptions(clamp, clamp, linear, noMip);
 
   const shader = lookEffect().makeShaderWithChildren(
-    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { longSide: Math.max(w, h), depthScale }),
+    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { width: w, height: h, longSide: Math.max(w, h), depthScale }),
     [photoShader, softShader, depthShader, lutShader],
   );
   const paint = Skia.Paint();
@@ -130,35 +138,55 @@ export function drawLook(canvas: SkCanvas, images: LookImages, lut: SkImage, uni
   canvas.drawRect(Skia.XYWHRect(0, 0, w, h), paint);
 }
 
-/** 画面に出す大きさ（view の幅・高さ）に収めた絵を作る */
-export function makePreviewPicture(
+/**
+ * 画面に出す大きさ（view の幅・高さ）に収めた画像を作る。
+ * 絵を記録して画面に再生する方法（SkPicture）では、実機で何も描かれなかったので、保存と同じ、画面の外の面に描いて画像にする。
+ * 面の大きさは、画面の画素の数（pixelRatio 倍）にして、くっきり出す
+ */
+export function makePreviewImage(
   images: LookImages,
   lut: SkImage,
   uniforms: LookUniforms,
   viewWidth: number,
   viewHeight: number,
-): { picture: SkPicture; scale: number; offsetX: number; offsetY: number } {
-  const w = images.photo.width();
-  const h = images.photo.height();
-  const scale = Math.min(viewWidth / w, viewHeight / h);
-  const offsetX = (viewWidth - w * scale) / 2;
-  const offsetY = (viewHeight - h * scale) / 2;
+  pixelRatio: number,
+  zoom: Zoom = noZoom,
+): { image: SkImage; scale: number; offsetX: number; offsetY: number; rect: CropRect } {
+  // 切り出すフィルターでは、切り出した後の四角を画面に収める
+  const rect = cropRect(images.photo.width(), images.photo.height(), uniforms.crop);
+  const scale = Math.min(viewWidth / rect.width, viewHeight / rect.height);
+  const offsetX = (viewWidth - rect.width * scale) / 2;
+  const offsetY = (viewHeight - rect.height * scale) / 2;
 
-  const recorder = Skia.PictureRecorder();
-  const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, viewWidth, viewHeight));
+  const surfaceWidth = Math.max(1, Math.round(viewWidth * pixelRatio));
+  const surfaceHeight = Math.max(1, Math.round(viewHeight * pixelRatio));
+  const surface = Skia.Surface.MakeOffscreen(surfaceWidth, surfaceHeight) ?? Skia.Surface.Make(surfaceWidth, surfaceHeight);
+  if (!surface) throw new Error("プレビュー用の面を作れませんでした");
+  const canvas = surface.getCanvas();
+  canvas.scale(pixelRatio, pixelRatio);
+  // 拡大：画面の真ん中を中心に k 倍にして、tx・ty だけ動かす。見えている所だけを、画面の細かさで描く
+  canvas.translate(viewWidth / 2 + zoom.tx, viewHeight / 2 + zoom.ty);
+  canvas.scale(zoom.k, zoom.k);
+  canvas.translate(-viewWidth / 2, -viewHeight / 2);
   canvas.translate(offsetX, offsetY);
   canvas.scale(scale, scale);
+  canvas.translate(-rect.x, -rect.y);
   drawLook(canvas, images, lut, uniforms);
-  return { picture: recorder.finishRecordingAsPicture(), scale, offsetX, offsetY };
+  surface.flush();
+  // 外の面のGPUの画像のままでは、画面の描画に渡すと黒くなるので、CPUの画像にしてから渡す
+  const snapshot = surface.makeImageSnapshot();
+  const image = snapshot.makeNonTextureImage() ?? snapshot;
+  return { image, scale, offsetX, offsetY, rect };
 }
 
 /** 元の大きさで写りを当て、JPEGのバイト列にする */
 export function renderToJpeg(images: LookImages, lut: SkImage, uniforms: LookUniforms, quality = 95): Uint8Array {
-  const w = images.photo.width();
-  const h = images.photo.height();
-  const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
+  const rect = cropRect(images.photo.width(), images.photo.height(), uniforms.crop);
+  const surface = Skia.Surface.MakeOffscreen(rect.width, rect.height) ?? Skia.Surface.Make(rect.width, rect.height);
   if (!surface) throw new Error("書き出し用の面を作れませんでした");
-  drawLook(surface.getCanvas(), images, lut, uniforms);
+  const canvas = surface.getCanvas();
+  canvas.translate(-rect.x, -rect.y);
+  drawLook(canvas, images, lut, uniforms);
   surface.flush();
   return surface.makeImageSnapshot().encodeToBytes(ImageFormat.JPEG, quality);
 }

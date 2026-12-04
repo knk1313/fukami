@@ -1,44 +1,82 @@
 import { neutralLook, type LookParams } from "./builder";
 
-/** 最初から入れておく写りの例。自分で作るときの出発点にする */
+import { MAX_COC_RATIO } from "../render/lookShader";
+import { type CropKind } from "./crop";
+
+export { cropRatio, type CropKind } from "./crop";
+
+/**
+ * LUTでは表せない、フィルターの効果。強さは 0〜1（0で効かない）。
+ * 画面の「フィルターの強さ」で、crop 以外がまとめて弱まる
+ */
+export interface LookEffects {
+  /** 切り出し。写真の向きに合わせて、真ん中から切る */
+  crop: CropKind;
+  /** 四隅を暗くする（周辺減光） */
+  vignette: number;
+  /** 局所コントラスト。細かい明暗の差を強めて、立体感を出す */
+  clarity: number;
+  /** ハイライトのにじみ。明るい所の光が、まわりにうっすら広がる */
+  glow: number;
+  /** フィルムの粒子 */
+  grain: number;
+}
+
+export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0 };
+
+/** フィルターの元にしたカメラとレンズ。ぼかしの強さを、実際の数字から決めるのに使う */
+export interface LensSpec {
+  /** レンズの名前（標準的な組み合わせ） */
+  lens: string;
+  /** 焦点距離（mm） */
+  focalMm: number;
+  /** 開放のF値 */
+  fNumber: number;
+}
+
+/** ぼけを見積もるときの、ピントを合わせる距離（mm）。ポートレートや街角の、2m */
+export const SUBJECT_DISTANCE_MM = 2000;
+/** 35mm判の長い辺（mm）。フィルムの上のぼけの大きさを、写真の長い辺に対する割合にするために使う */
+export const FILM_LONG_SIDE_MM = 36;
+
+/**
+ * レンズの数字から、ぼかしの強さ（0〜1）を決める。画面のスライダーの最初の値になる。
+ * ピントの距離 s にある被写体に対し、無限遠の背景がフィルムの上でつくる錯乱円の直径は f² ÷ (N × (s − f))。
+ * これを、写真の長い辺に対する割合にして、画面の「ぼかしの強さ 1」（錯乱円の半径が長い辺の MAX_COC_RATIO）と比べる
+ */
+export function blurAmountFor(lens: LensSpec): number {
+  const { focalMm: f, fNumber: n } = lens;
+  const cocDiameterMm = (f * f) / (n * (SUBJECT_DISTANCE_MM - f));
+  const radiusRatio = cocDiameterMm / 2 / FILM_LONG_SIDE_MM;
+  return Math.min(1, radiusRatio / MAX_COC_RATIO);
+}
+
+/** 最初から入れておくフィルター。実在のカメラの写りを目安にした、自分で作るときの出発点にもなる */
 export interface LookPreset {
   id: string;
+  /** カメラの名前。英語のまま出す */
   name: string;
   description: string;
+  lens: LensSpec;
   params: LookParams;
+  effects: LookEffects;
 }
 
 export const lookPresets: readonly LookPreset[] = [
   {
-    id: "none",
-    name: "そのまま",
-    description: "色を変えない",
-    params: neutralLook,
+    id: "contax-t2",
+    name: "Contax T2",
+    description: "くっきり。彩度とコントラストを少し上げ、局所コントラストで立体感を出し、四隅を少し暗くする",
+    lens: { lens: "Sonnar 38mm f/2.8", focalMm: 38, fNumber: 2.8 },
+    params: { ...neutralLook, temperature: 0.02, contrast: 0.2, saturation: 0.2 },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.5, clarity: 0.5, grain: 0.5 },
   },
   {
-    id: "soft-negative",
-    name: "やわらかいネガ",
-    description: "黒が浮き、暗部は青緑、明部は暖かい",
-    params: {
-      ...neutralLook,
-      temperature: 0.2,
-      contrast: -0.15,
-      saturation: -0.1,
-      shadows: { hue: 190, amount: 0.5 },
-      highlights: { hue: 35, amount: 0.4 },
-      fade: 0.5,
-    },
-  },
-  {
-    id: "cool-slide",
-    name: "冷たいリバーサル",
-    description: "硬めで色が濃く、少し青い",
-    params: { ...neutralLook, temperature: -0.2, contrast: 0.25, saturation: 0.2 },
-  },
-  {
-    id: "mono",
-    name: "白黒",
-    description: "色を抜き、コントラストを少し上げる",
-    params: { ...neutralLook, saturation: -1, contrast: 0.2, fade: 0.15 },
+    id: "leica-m6",
+    name: "Leica M6",
+    description: "旅行・街スナップ向け。全体のコントラストは低め、暗部を持ち上げ、ハイライトにうっすら光のにじみを足す",
+    lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
+    params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03 },
+    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.6 },
   },
 ];

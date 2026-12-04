@@ -40,6 +40,27 @@ describe("applyLook", () => {
     expect(r).toBeCloseTo(0.12, 6);
   });
 
+  it("ハイライトのなだらかな飛びは、明るい所ほど強く抑え、暗い所は変えない", () => {
+    const p = { ...neutralLook, shoulder: 1 };
+    expect(applyLook(p, [0.3, 0.3, 0.3])[0]).toBeCloseTo(0.3, 6);
+    const high = applyLook(p, [0.9, 0.9, 0.9])[0];
+    const white = applyLook(p, [1, 1, 1])[0];
+    expect(high).toBeLessThan(0.9);
+    expect(white).toBeLessThan(1);
+    // 明るい所ほど、下がる幅が大きい
+    expect(1 - white).toBeGreaterThan(0.9 - high);
+  });
+
+  it("暗部の持ち上げは、黒を明るくし、明るい所ほど効きが弱い", () => {
+    const p = { ...neutralLook, shadowLift: 1 };
+    const black = applyLook(p, [0, 0, 0])[0];
+    const mid = applyLook(p, [0.5, 0.5, 0.5])[0];
+    expect(black).toBeGreaterThan(0.05);
+    expect(mid - 0.5).toBeGreaterThan(0);
+    expect(mid - 0.5).toBeLessThan(black);
+    expect(applyLook(p, [1, 1, 1])[0]).toBeCloseTo(1, 6);
+  });
+
   it("どの写りでも、出力は0〜1に収まる", () => {
     for (const preset of lookPresets) {
       for (const c of samples) {
@@ -62,7 +83,7 @@ describe("buildLut と sampleLut", () => {
   });
 
   it("格子点では、applyLook と同じ色を返す", () => {
-    const params = lookPresets.find((p) => p.id === "soft-negative")!.params;
+    const params = lookPresets.find((p) => p.id === "leica-m6")!.params;
     const lut = buildLut(params, 5);
     const c: [number, number, number] = [0.25, 0.75, 0.5];
     const expected = applyLook(params, c);
@@ -70,7 +91,7 @@ describe("buildLut と sampleLut", () => {
   });
 
   it("格子の間では、applyLook に近い色を返す", () => {
-    const params = lookPresets.find((p) => p.id === "cool-slide")!.params;
+    const params = lookPresets.find((p) => p.id === "contax-t2")!.params;
     const lut = buildLut(params, 33);
     for (const c of samples) {
       const expected = applyLook(params, c);

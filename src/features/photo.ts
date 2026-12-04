@@ -1,6 +1,6 @@
 import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
-import { Asset, requestPermissionsAsync } from "expo-media-library";
+import { Asset, AssetField, MediaType, Query, requestPermissionsAsync } from "expo-media-library";
 
 import FukamiDepth, { type DepthMap, type LoadedPhoto, type MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { parseDepthFloats } from "../render/depthFloat";
@@ -18,6 +18,25 @@ export async function pickPhoto(): Promise<LoadedPhoto | null> {
   });
   if (result.canceled || result.assets.length === 0) return null;
   return FukamiDepth.loadPhotoAsync(result.assets[0].uri);
+}
+
+/**
+ * 写真のライブラリの、いちばん新しい写真の場所。撮る画面の「写真から選ぶ」のサムネイルに使う。
+ * 読む許可がないとき、写真が1枚もないとき、読めなかったときは null（許可は、初めて呼んだときに頼む）
+ */
+export async function latestPhotoUriAsync(): Promise<string | null> {
+  try {
+    const permission = await requestPermissionsAsync(false);
+    if (!permission.granted) return null;
+    const [asset] = await new Query()
+      .eq(AssetField.MEDIA_TYPE, MediaType.IMAGE)
+      .orderBy({ key: AssetField.CREATION_TIME, ascending: false })
+      .limit(1)
+      .exe();
+    return asset ? await asset.getUri() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 写りを当てたJPEGを写真のライブラリに保存する。元の写真は書き換えない */
