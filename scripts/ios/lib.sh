@@ -42,7 +42,7 @@ require_macos() {
 require_command() {
   local cmd
   for cmd in "$@"; do
-    command -v "$cmd" >/dev/null 2>&1 || die "$cmd が見つかりません（PATH: $PATH）"
+    command -v "$cmd" >/dev/null 2>&1 || die "${cmd} が見つかりません（PATH: ${PATH}）"
   done
 }
 
@@ -97,7 +97,7 @@ move_expiring_profiles() {
       if [ "$left" -lt "$min_days" ]; then
         mkdir -p "$backup"
         mv "$file" "$backup/"
-        log "期限の近いプロファイルを移しました（残り${left}日、$expiry）: $(basename "$file")"
+        log "期限の近いプロファイルを移しました（残り${left}日、${expiry}）: $(basename "$file")"
         moved=$((moved + 1))
       fi
     done

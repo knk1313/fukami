@@ -56,7 +56,7 @@ main() {
   workspace="$1"
   [ -d "$workspace" ] || die "ios/ に .xcworkspace がありません"
   scheme="$(basename "$workspace" .xcworkspace)"
-  log "Release でビルドします（$scheme）"
+  log "Release でビルドします（${scheme}）"
   # -allowProvisioningUpdates：Xcode に入れた Apple ID で、プロファイルを作り直してよいことにする
   xcodebuild \
     -workspace "$workspace" \
@@ -82,11 +82,11 @@ main() {
   fi
   rm -f "$plist"
 
-  log "iPhone（$FUKAMI_DEVICE）に入れます"
+  log "iPhone（${FUKAMI_DEVICE}）に入れます"
   xcrun devicectl device install app --device "$FUKAMI_DEVICE" "$app"
 
   if [ -n "$expiry" ]; then
-    log "入れました。署名の期限: $expiry（残り$(days_left "$expiry")日）"
+    log "入れました。署名の期限: ${expiry}（残り$(days_left "$expiry")日）"
   else
     log "入れました。署名の期限は読めませんでした"
   fi

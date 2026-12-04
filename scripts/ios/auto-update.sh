@@ -86,7 +86,7 @@ main() {
     log "入れ直しは要りません（${head:0:7}、署名の期限まで残り${left}日）"
     return 0
   fi
-  log "入れ直します（理由: $reason）"
+  log "入れ直します（理由: ${reason}）"
 
   # 依存は、package-lock.json が変わったときだけ入れ直す
   local lock_hash
@@ -126,9 +126,9 @@ fail() {
   local message="$1" left="$2" hint="Mac と iPhone が同じ Wi-Fi にあるかを確かめてください。半日後にもう一度試します"
   log "失敗: $message"
   if [ -n "$left" ]; then
-    notify "fukami を入れ直せませんでした（期限まで残り${left}日）" "$message。$hint"
+    notify "fukami を入れ直せませんでした（期限まで残り${left}日）" "${message}。${hint}"
   else
-    notify "fukami を入れ直せませんでした" "$message。$hint"
+    notify "fukami を入れ直せませんでした" "${message}。${hint}"
   fi
 }
 
