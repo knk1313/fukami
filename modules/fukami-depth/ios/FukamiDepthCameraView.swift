@@ -12,12 +12,14 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   let onCameraError = EventDispatcher()
   /** 露出・ホワイトバランス・ピントの今の値。変わったときだけ、間を空けて知らせる */
   let onCameraStatus = EventDispatcher()
+  /** ファインダーの明るさの分布と、白とびの割合。数えている間、間を空けて知らせる */
+  let onHistogram = EventDispatcher()
 
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
   private let photoOutput = AVCapturePhotoOutput()
   private let previewLayer: AVCaptureVideoPreviewLayer
-  /** 写り（LUT）を当てたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
+  /** 写り（LUT）とゼブラを重ねたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
   private let viewfinder = ViewfinderRenderer()
   // 以下は sessionQueue の上だけで触る
   private var configured = false
@@ -76,6 +78,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     previewLayer.videoGravity = .resizeAspect
     layer.addSublayer(previewLayer)
     addSubview(viewfinder.view)
+    viewfinder.setHistogramHandler { [weak self] bins, clipped in
+      self?.onHistogram(["bins": bins, "clipped": clipped])
+    }
   }
 
   deinit {
@@ -280,7 +285,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
     if let connection = output.connection(with: .video) {
       Self.setPortrait(connection)
-      // 写りを当てないときは、映像を止めて電池を使わない
+      // 写りもゼブラもヒストグラムも使わないときは、映像を止めて電池を使わない
       connection.isEnabled = viewfinder.needsFrames
     }
     viewfinderConnected = true
@@ -289,6 +294,23 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   /** ファインダーに当てる写り（LUT）。nil なら当てない */
   func setViewfinderLut(_ lut: ViewfinderLut?) {
     viewfinder.setLut(lut)
+    updateViewfinderFrames()
+  }
+
+  /** 白とびしそうな所に、斜めの縞（ゼブラ）を重ねるか */
+  func setZebraEnabled(_ enabled: Bool) {
+    viewfinder.setZebra(enabled)
+    updateViewfinderFrames()
+  }
+
+  /** ヒストグラムを数えて、onHistogram で知らせるか */
+  func setHistogramEnabled(_ enabled: Bool) {
+    viewfinder.setHistogram(enabled)
+    updateViewfinderFrames()
+  }
+
+  /** 写りもゼブラもヒストグラムも使わないときは、映像を止めて電池を使わない */
+  private func updateViewfinderFrames() {
     sessionQueue.async { [weak self] in
       guard let self, self.viewfinderConnected else { return }
       self.viewfinder.output.connection(with: .video)?.isEnabled = self.viewfinder.needsFrames
