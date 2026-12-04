@@ -19,7 +19,7 @@ on:
         required: true
         type: number
 
-# 画像を置くブランチ（look-compare）への push、見本の写真を PR のブランチに足す push、PR の説明の書き換えに使う
+# 画像を置くブランチ（look-compare）への push と、PR の説明の書き換えに使う
 permissions:
   contents: write
   pull-requests: write
@@ -69,20 +69,10 @@ jobs:
       # 非公開の mobile-foundation が要る npm ci はせず、描くのに要る2つだけを入れる（版は package-lock.json と同じ）
       - name: TypeScript と CanvasKit を入れる
         run: npm install --prefix "$TOOLS" --no-save --no-audit --no-fund typescript@6.0.3 canvaskit-wasm@0.41.0
-      # 見本の写真がリポジトリになければ、photos.json の出典から取ってきて、PR のブランチに足す
+      # 見本の写真がリポジトリになければ、photos.json の出典から取ってくる（PR のブランチには足さない。
+      # 足すと、その push で PR のワークフローが動き直し、描いている途中のこのワークフローが止まるため）
       - name: 見本の写真をそろえる
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ steps.pr.outputs.head_ref }}
-        run: |
-          node scripts/compare/compare.cjs prepare scripts/compare/photos.json scripts/compare/photos
-          if [ -n "$(git status --porcelain scripts/compare/photos)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add scripts/compare/photos
-            git commit -qm "test: 写りの見比べに使う見本の写真を足す"
-            git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${HEAD_REF}"
-          fi
+        run: node scripts/compare/compare.cjs prepare scripts/compare/photos.json scripts/compare/photos
       - name: 変える前と後の写りのコードを JavaScript にする
         env:
           BASE_SHA: ${{ steps.pr.outputs.base_sha }}
