@@ -1,8 +1,8 @@
 import { blurAmountFor, lookPresets } from "../src/lut";
 
 describe("lookPresets", () => {
-  it("カメラの名前を英語のまま、Leica M6 だけ用意する", () => {
-    expect(lookPresets.map((p) => p.name)).toEqual(["Leica M6"]);
+  it("名前を英語のまま、Leica M6 と Rangefinder と Rangefinder Mono を用意する", () => {
+    expect(lookPresets.map((p) => p.name)).toEqual(["Leica M6", "Rangefinder", "Rangefinder Mono"]);
   });
 
   it("id は重ならない", () => {
@@ -18,6 +18,18 @@ describe("lookPresets", () => {
     expect(leica.effects.grain).toBeGreaterThan(0);
     // 粒子は、見えるが目立ちすぎない強さ（0.2 × 0.4 で、明るさの ±4% ほどの揺れ）
     expect(leica.effects.grain).toBeLessThanOrEqual(0.5);
+  });
+});
+
+describe("Rangefinder の効果", () => {
+  const rf = lookPresets.find((p) => p.id === "rangefinder")!;
+
+  it("明るいレンズの開放らしく、周辺減光と口径食があり、細部をくっきりさせ、粒子はない", () => {
+    expect(rf.effects.vignette).toBeGreaterThan(0);
+    expect(rf.effects.catsEye).toBeGreaterThan(0);
+    expect(rf.effects.microContrast).toBeGreaterThan(0);
+    expect(rf.effects.grain).toBe(0);
+    expect(rf.effects.crop).toBe("3:2");
   });
 });
 

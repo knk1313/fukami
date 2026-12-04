@@ -4,6 +4,7 @@ import {
   cropRect,
   depthScaleFor,
   depthUnit,
+  effectUniforms,
   GRAIN_SIZE_RATIO,
   HIGHLIGHT_GAIN,
   highlightBoost,
@@ -92,7 +93,7 @@ describe("lutToTexture", () => {
 
 describe("lookShader", () => {
   const frame = { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 0.9, offset: 0.05 } };
-  const effectsOff = { vignette: 0, clarity: 0, glow: 0, grain: 0, crop: null } as const;
+  const effectsOff = { vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0, crop: null } as const;
 
   it("uniform を宣言の順に並べる", () => {
     const values = lookUniforms(
@@ -108,8 +109,9 @@ describe("lookShader", () => {
     // 効果を切ると、効果の値は0。粒の大きさと、画面の真ん中と大きさ（周辺減光に使う）は、写真から決まる
     expect(values.slice(10, 14)).toEqual([0, 0, 0, 0]);
     expect(values[14]).toBeCloseTo(4000 * GRAIN_SIZE_RATIO, 6);
-    expect(values.slice(15)).toEqual([2000, 1500, 2500]);
-    expect(values).toHaveLength(18);
+    expect(values.slice(15, 18)).toEqual([2000, 1500, 2500]);
+    expect(values.slice(18)).toEqual([0, 0]);
+    expect(values).toHaveLength(20);
   });
 
   it("3:2の切り出しでは、写真の向きに合わせて、真ん中から切る", () => {
@@ -131,7 +133,7 @@ describe("lookShader", () => {
       frame,
     );
     expect(values[10]).toBe(1);
-    expect(values.slice(15)).toEqual([2000, 1500, Math.hypot(3000, 3000) / 2]);
+    expect(values.slice(15, 18)).toEqual([2000, 1500, Math.hypot(3000, 3000) / 2]);
   });
 
   it("ピントの幅の中はぼかさず、離れるほど連続して大きくぼかす", () => {
@@ -192,5 +194,30 @@ describe("玉ぼけの明るさ（highlightBoost）", () => {
     const gains = [0.8, 0.85, 0.9, 0.95, 1].map((v) => highlightBoost([v, v, v])[0] / Math.pow(v, 2.2));
     for (let i = 1; i < gains.length; i++) expect(gains[i]).toBeGreaterThan(gains[i - 1]);
     expect(gains[0]).toBeCloseTo(1, 6);
+  });
+});
+
+describe("effectUniforms", () => {
+  it("フィルターの強さで、切り出し以外の効果をまとめて弱める", () => {
+    const effects = { crop: "3:2" as const, vignette: 0.4, clarity: 0.2, glow: 0.5, grain: 0.3, catsEye: 0.6, microContrast: 0.5 };
+    const half = effectUniforms(effects, 0.5);
+    expect(half).toEqual({ crop: "3:2", vignette: 0.2, clarity: 0.1, glow: 0.25, grain: 0.15, catsEye: 0.3, microContrast: 0.25 });
+    expect(effectUniforms(effects, 0).crop).toBe("3:2");
+  });
+
+  it("口径食と微細なコントラストを、uniform の最後に並べる", () => {
+    const values = lookUniforms(
+      {
+        lutSize: 33,
+        lutStrength: 1,
+        hasDepth: true,
+        focusDepth: 0.5,
+        focusRange: 0.1,
+        blurAmount: 0.4,
+        ...effectUniforms({ crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0.7, microContrast: 0.5 }, 1),
+      },
+      { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 1, offset: 0 } },
+    );
+    expect(values.slice(18)).toEqual([0.7, 0.5]);
   });
 });

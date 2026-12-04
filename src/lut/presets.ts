@@ -1,4 +1,4 @@
-import { neutralLook, type LookParams } from "./builder";
+import { neutralColorBands, neutralLook, type LookParams } from "./builder";
 
 import { MAX_COC_RATIO } from "../render/lookShader";
 import { type CropKind } from "./crop";
@@ -20,9 +20,13 @@ export interface LookEffects {
   glow: number;
   /** フィルムの粒子 */
   grain: number;
+  /** 口径食。画面の端ほど、玉ぼけが猫の目の形に欠ける（明るいレンズの開放の特徴） */
+  catsEye: number;
+  /** 微細なコントラスト。すぐ隣の画素との明るさの差を強め、細部をくっきり見せる。ぼけた所にはかけない */
+  microContrast: number;
 }
 
-export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0 };
+export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0 };
 
 /** フィルターの元にしたカメラとレンズ。ぼかしの強さを、実際の数字から決めるのに使う */
 export interface LensSpec {
@@ -51,10 +55,10 @@ export function blurAmountFor(lens: LensSpec): number {
   return Math.min(1, radiusRatio / MAX_COC_RATIO);
 }
 
-/** 最初から入れておくフィルター。実在のカメラの写りを目安にした、自分で作るときの出発点にもなる */
+/** 最初から入れておくフィルター。実在のカメラや、カメラの種類の写りを目安にした、自分で作るときの出発点にもなる */
 export interface LookPreset {
   id: string;
-  /** カメラの名前。英語のまま出す */
+  /** カメラの名前か、カメラの種類の名前。英語のまま出す */
   name: string;
   description: string;
   lens: LensSpec;
@@ -68,7 +72,46 @@ export const lookPresets: readonly LookPreset[] = [
     name: "Leica M6",
     description: "旅行・街スナップ向け。全体のコントラストは低め、暗部を持ち上げ、ハイライトにうっすら光のにじみを足す",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
-    params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03 },
-    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4 },
+    params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03, rolloff: 0.5 },
+    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4, vignette: 0.25, catsEye: 0.4 },
+  },
+  {
+    id: "rangefinder",
+    name: "Rangefinder",
+    description:
+      "デジタルのレンジファインダー機を目安にした写り。中間の明暗をはっきりさせて黒を深くし、白はなだらかに飛ばす。赤と空は深く、緑は落ち着かせ、肌は明るく保つ",
+    lens: { lens: "50mm f/1.4", focalMm: 50, fNumber: 1.4 },
+    params: {
+      ...neutralLook,
+      temperature: 0.03,
+      tone: 0.5,
+      rolloff: 0.7,
+      colorBands: {
+        ...neutralColorBands,
+        red: { hue: -4, sat: 0.05, light: -0.25 },
+        orange: { hue: 0, sat: -0.05, light: 0.05 },
+        yellow: { hue: -6, sat: -0.15, light: 0 },
+        green: { hue: 8, sat: -0.2, light: -0.25 },
+        aqua: { hue: 0, sat: 0.05, light: -0.1 },
+        blue: { hue: -4, sat: 0.05, light: -0.2 },
+      },
+    },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.45, clarity: 0.2, catsEye: 0.7, microContrast: 0.5 },
+  },
+  {
+    id: "rangefinder-mono",
+    name: "Rangefinder Mono",
+    description:
+      "白黒専用のデジタル機を目安にした写り。黄色のフィルターで空を少し暗くし、肌を明るく残す。中間の明暗をはっきりさせ、白はなだらかに飛ばし、細かい粒子を乗せる",
+    lens: { lens: "50mm f/2", focalMm: 50, fNumber: 2 },
+    params: {
+      ...neutralLook,
+      monochrome: 1,
+      monoFilter: { hue: 50, amount: 0.5 },
+      tone: 0.6,
+      rolloff: 0.6,
+      shadowLift: 0.02,
+    },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.4, clarity: 0.2, catsEye: 0.6, microContrast: 0.6, grain: 0.3 },
   },
 ];

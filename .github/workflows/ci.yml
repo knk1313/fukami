@@ -44,3 +44,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      # iPhone に入れ直すスクリプト（docs/iphone-install.md）。macOS で動かすものだが、書き方の誤りはここで見つける
+      - run: shellcheck --severity=warning scripts/ios/*.sh

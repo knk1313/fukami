@@ -21,6 +21,7 @@
 | テスト | `npm test` |
 | スクリーンショットを撮る | `maestro test .maestro/screenshots.yaml`（macOSとMaestroが要る。シミュレーターにアプリと写真を入れておく。`screenshots/`に撮る） |
 | iPhoneで動かす | `npm run ios`（Xcodeと実機が要る。深度はシミュレーターでは取れない） |
+| iPhoneに入れて、Macなしで使う | `npm run ios:release`（Releaseの構成。自動の入れ直しは`docs/iphone-install.md`） |
 | Androidで動かす | `npm run android` |
 
 `ios/`と`android/`は`expo prebuild`で作るので、リポジトリに入れない。ネイティブのコードは`modules/fukami-depth/`に書く。

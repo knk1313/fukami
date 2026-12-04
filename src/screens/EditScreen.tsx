@@ -22,7 +22,7 @@ import { useSettled } from "../features/useSettled";
 import { useThrottled } from "../features/useThrottled";
 import { blurAmountFor, buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type CropKind, type LookEffects, type LookParams } from "../lut";
 import { makeLutImage, makePreviewImage, readDepthAt, renderToJpeg } from "../render/look";
-import { cropRect, depthUnit, type LookUniforms } from "../render/lookShader";
+import { cropRect, depthUnit, effectUniforms, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
 
 const LUT_SIZE = 33;
@@ -170,11 +170,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     focusDepth,
     focusRange,
     blurAmount: shown.blurAmount,
-    vignette: shown.effects.vignette * lutStrength,
-    clarity: shown.effects.clarity * lutStrength,
-    glow: shown.effects.glow * lutStrength,
-    grain: shown.effects.grain * lutStrength,
-    crop: shown.effects.crop,
+    ...effectUniforms(shown.effects, lutStrength),
   };
 
   // 面の高さ：上の列を除いた高さを、写真と 1 : 0.8 に分ける（写真の領域は、この分だけ下を空ける）

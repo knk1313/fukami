@@ -17,7 +17,34 @@ enum RawDeveloper {
     static let sharpness: Float = 0
     /** 細かい模様を強める処理。0で外す */
     static let detail: Float = 0
+    /**
+     白より明るい光を、現像の途中で残す量（CIRAWFilter の extendedDynamicRangeAmount、0〜2）。
+     残した明るさは、書き出す前に白へなだらかに収める。0で、これまでどおり白で切る
+     */
+    static let extendedRange: Float = 1
+    /** この明るさ（光の量、0〜1）より上を、白へなだらかに収める */
+    static let highlightKnee: Float = 0.6
   }
+
+  /**
+   白より明るい光を、白へなだらかに収める。
+   RGB の一番明るい値 m が knee を越えたら、拡張 Reinhard の曲線で、画像の一番明るい値 headroom を1に、knee では傾き1でつなぐ。
+   RGB は同じ割合で下げるので、色相と色の濃さは変えない（白へ抜けるのは LUT のロールオフが受け持つ）
+   */
+  private static let shoulderKernel = CIColorKernel(
+    source: """
+      kernel vec4 fukamiShoulder(__sample s, float knee, float headroom) {
+        vec3 c = max(s.rgb, vec3(0.0));
+        float m = max(max(c.r, c.g), c.b);
+        float span = 1.0 - knee;
+        float t = max(min(m, headroom) - knee, 0.0) / span;
+        float w = (headroom - knee) / span;
+        float y = knee + span * t * (1.0 + t / (w * w)) / (1.0 + t);
+        float scale = m > knee ? y / m : 1.0;
+        return vec4(c * scale, s.a);
+      }
+      """
+  )
 
   /** 現像した写真の大きさ */
   struct Developed {
@@ -42,18 +69,48 @@ enum RawDeveloper {
     if filter.isDetailSupported {
       filter.detailAmount = Settings.detail
     }
+    filter.extendedDynamicRangeAmount = Settings.extendedRange
     guard let image = filter.outputImage, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else {
       throw PhotoLoadException(rawURL.lastPathComponent)
     }
-    // 左上が原点になるように動かす（JPEGに書くときに余白が出ないように）
-    let placed = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-
-    // シェーダーとLUTは sRGB として計算するので、sRGB で書き出す（docs/raw.md）
+    // シェーダーとLUTは sRGB として計算するので、sRGB で書き出す（docs/raw.md）。途中の計算は光の量（リニア）で行う
     let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB) as Any])
+
+    // 白より明るく残った光を、白へなだらかに収める（白で切ると、空や光の当たった肌が平らに飛ぶため）
+    let shaped = rolledOff(image, context: context)
+    // 左上が原点になるように動かす（JPEGに書くときに余白が出ないように）
+    let placed = shaped.transformed(by: CGAffineTransform(translationX: -shaped.extent.minX, y: -shaped.extent.minY))
+
     let options: [CIImageRepresentationOption: Any] = [
       CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95
     ]
     try context.writeJPEGRepresentation(of: placed, to: url, colorSpace: srgb, options: options)
     return Developed(width: Int(placed.extent.width.rounded()), height: Int(placed.extent.height.rounded()))
+  }
+
+  /** 画像の一番明るい値が1を越えていれば、白へなだらかに収める。越えていなければ、そのまま返す */
+  private static func rolledOff(_ image: CIImage, context: CIContext) -> CIImage {
+    guard Settings.extendedRange > 0, let kernel = shoulderKernel else { return image }
+    let headroom = brightest(image, context: context)
+    let knee = CGFloat(Settings.highlightKnee)
+    guard headroom > 1.001 else { return image }
+    return kernel.apply(extent: image.extent, arguments: [image, knee, headroom]) ?? image
+  }
+
+  /**
+   画像の一番明るい値（RGB のうち一番大きい値、光の量）。
+   小さく縮めてから測るので、点のような強い光（金属の反射など）だけで値が跳ねにくい。測れないときは1
+   */
+  private static func brightest(_ image: CIImage, context: CIContext) -> CGFloat {
+    let longSide = max(image.extent.width, image.extent.height)
+    guard longSide > 0 else { return 1 }
+    let small = image.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: min(1, 512 / longSide)])
+    let maximum = small.applyingFilter("CIAreaMaximum", parameters: [kCIInputExtentKey: CIVector(cgRect: small.extent)])
+    var pixel = [Float](repeating: 0, count: 4)
+    // 色空間を nil にして、作業の色空間（リニア）の値のまま読む
+    context.render(maximum, toBitmap: &pixel, rowBytes: 16, bounds: CGRect(origin: maximum.extent.origin, size: CGSize(width: 1, height: 1)), format: .RGBAf, colorSpace: nil)
+    let value = CGFloat(max(pixel[0], pixel[1], pixel[2]))
+    // 拡張の量が1のとき、明るさの余裕は数倍ほど。測り違いで暗くなりすぎないように上限を置く
+    return value.isFinite ? min(value, 16) : 1
   }
 }

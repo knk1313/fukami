@@ -10,7 +10,7 @@
 
 - 深度のぼけ：写真を触った場所の深度にピントを合わせ、離れるほど大きくぼかす
 - 深度の推定：深度の入っていない写真でも、iPhoneでは写真から深度を推定してぼけを付けられる（[docs/mono-depth.md](docs/mono-depth.md)）
-- フィルター：実在のカメラの写りを目安にしたLeica M6を選ぶか、露出や色温度などを動かして自分のLUTを作る（[docs/filters.md](docs/filters.md)）
+- フィルター：実在のカメラの写りを目安にしたLeica M6か、デジタルのレンジファインダー機を目安にしたRangefinder、その白黒版のRangefinder Monoを選ぶか、露出や色温度などを動かして自分のLUTを作る（[docs/filters.md](docs/filters.md)）
 - 撮る前の設定：ファインダーを触ると、そこにピントと露出を合わせ、長押しで固定する。用意したフィルターをファインダーに当てて、撮る前にフィルターを見られる。3×3のグリッドで構図を決められる（[docs/capture.md](docs/capture.md)）
 
 Androidは、写真を選んで色を変えるところまでです。深度の取得とカメラは、まだありません。実機で確かめたことと、まだ確かめていないことは[docs/prototype.md](docs/prototype.md)にまとめています。
@@ -24,7 +24,7 @@ npm install
 npm run ios
 ```
 
-深度はシミュレーターでは取れないので、iPhoneの実機で動かします。配り方（無料のApple IDで入れる手順）は、mobile-foundationの`docs/distribution.md`に従います。
+深度はシミュレーターでは取れないので、iPhoneの実機で動かします。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。配り方の方針は、mobile-foundationの`docs/distribution.md`に従います。
 
 コマンドの一覧は[AGENTS.md](AGENTS.md)にあります。
 
