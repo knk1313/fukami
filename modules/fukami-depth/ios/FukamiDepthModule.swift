@@ -55,6 +55,11 @@ public class FukamiDepthModule: Module {
         view.setLensPosition(value)
       }
 
+      // false の間は、カメラを止める（ビューは残す）。撮る画面が、仕上げる画面の裏に隠れている間に使う
+      Prop("active") { (view: FukamiDepthCameraView, value: Bool?) in
+        view.setActive(value ?? true)
+      }
+
       // ファインダーに当てる写り（docs/capture.md）。null なら当てない
       Prop("viewfinderLut") { (view: FukamiDepthCameraView, value: ViewfinderLut?) in
         view.setViewfinderLut(value)
