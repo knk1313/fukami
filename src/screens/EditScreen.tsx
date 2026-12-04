@@ -1,7 +1,7 @@
 import { Button, Spinner, Stack, Text } from "@knk1313/mobile-foundation";
 import { Canvas, Image as SkiaImage, type SkImage } from "@shopify/react-native-skia";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Animated, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Animated, Image, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
@@ -12,7 +12,7 @@ import { type Choice } from "../components/ChoiceChips";
 import { PullDownMenu } from "../components/PullDownMenu";
 import { GlassButton } from "../components/GlassButton";
 import { SettingsGroup } from "../components/SettingsGroup";
-import { ToastView, useToast } from "../components/Toast";
+import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { usePreviewGesture } from "../features/usePreviewGesture";
 import { relativeTransform, unzoomPoint } from "../features/zoomMath";
 import { NO_LOOK_ID, NO_LOOK_NAME } from "../features/viewfinderLook";
@@ -48,7 +48,14 @@ const signedFixed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
 const degrees = (v: number) => `${Math.round(v)}`;
 
 export interface EditScreenProps {
-  photo: LoadedPhoto;
+  /** 読み込み（RAWの現像、深度の取り出し）が終わった写真。終わるまでは null で、placeholderUri の絵を見せる */
+  photo: LoadedPhoto | null;
+  /** 読み込みが終わるまで、写真の代わりに見せる絵 */
+  placeholderUri?: string;
+  /** 読み込みに失敗したときの理由 */
+  loadError?: string | null;
+  /** 開いたときに出すお知らせ */
+  notice?: ToastMessage;
   /** 撮る画面で選んだ写り。あれば、それを最初の写りにする */
   initialLookId?: string;
   onBack: () => void;
@@ -58,12 +65,12 @@ export interface EditScreenProps {
  * 写真に深度のぼけと色の変換を当て、保存する画面。
  * 上に戻ると保存、真ん中に写真、下に「フィルター」「背景ぼかし」「色と明るさ」を切り替える面を置く
  */
-export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
+export function EditScreen({ photo, placeholderUri, loadError: photoError, notice, initialLookId, onBack }: EditScreenProps) {
   const theme = useStageTheme();
   // 深度のない写真に、写真から推定した深度（docs/mono-depth.md）。どの写真の深度かを一緒に持つ
   const [estimated, setEstimated] = useState<{ uri: string; depth: DepthMap } | null>(null);
-  const current = useMemo<LoadedPhoto>(
-    () => (estimated && estimated.uri === photo.uri ? { ...photo, depth: estimated.depth } : photo),
+  const current = useMemo<LoadedPhoto | null>(
+    () => (photo && estimated && estimated.uri === photo.uri ? { ...photo, depth: estimated.depth } : photo),
     [photo, estimated],
   );
   const [modelStatus, setModelStatus] = useState<MonoDepthModelStatus>(() => monoDepthModelStatus());
@@ -125,10 +132,15 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   // 作り直した後は、前のLUTの画像をすぐに手放す
   useEffect(() => () => lutImage.dispose(), [lutImage]);
   // 写真を読み込めなかったことも、お知らせとして出す
-  const loadError = state.status === "error" ? state.message : null;
+  const loadError = photoError ?? (state.status === "error" ? state.message : null);
   useEffect(() => {
     if (loadError) show({ tone: "danger", title: loadError });
   }, [loadError, show]);
+  // 開いたときのお知らせは、最初の1回だけ出す
+  useEffect(() => {
+    if (notice) show(notice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 「フィルターの強さ」は、切り出し以外の効果もまとめて弱める
   const uniforms: LookUniforms = {
@@ -171,6 +183,8 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
     // uniforms は下の値から毎回作るので、中身の値で比べる
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [images, lutImage, view, lutStrength, hasDepth, focusDepth, focusRange, shown, gesture.committed, pixelRatio]);
+
+  const placeholder = useFadeOut(preview !== null);
 
   // 作り直したら、前のプレビューの画像を手放す。今の画像は、画面に出ているので残す
   // 切り出しが変わるとき（iPhone ↔ Leica）は、前の画像を残して、新しい画像とすり替える。
@@ -245,6 +259,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
   /** 深度のない写真に、推定した深度を付ける。モデルがまだなければ、先に落とす */
   async function estimateDepth() {
+    if (!photo) return;
     hide();
     try {
       if (monoDepthModelStatus() === "missing") {
@@ -334,10 +349,11 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
         ]}
         onLayout={onLayout}
         accessible
-        accessibilityLabel="写真。2本指かダブルタップで拡大"
+        accessibilityLabel={preview ? "写真。2本指かダブルタップで拡大" : "写真を読み込み中"}
+        aria-busy={!preview && !loadError}
         {...gesture.handlers}
       >
-        {state.status === "loading" ? (
+        {!placeholderUri && state.status === "loading" && !loadError ? (
           <View style={[styles.fill, styles.center]}>
             <Spinner label="写真を読み込み中" />
           </View>
@@ -388,6 +404,13 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                 <SkiaImage image={preview.image} x={0} y={0} width={view.width} height={view.height} fit="fill" />
               </Canvas>
             </View>
+          </Animated.View>
+        ) : null}
+        {/* 読み込みが終わるまでは、先に届いた絵を見せる。仕上がった写真が出たら、上から薄くして消す */}
+        {placeholderUri && placeholder.shown ? (
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { opacity: placeholder.opacity }]}>
+            <Image source={{ uri: placeholderUri }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityIgnoresInvertColors />
+            {!preview && !loadError ? <Spinner /> : null}
           </Animated.View>
         ) : null}
         {focusPoint && hasDepth ? (
@@ -545,6 +568,21 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
       </Animated.View>
     </SafeAreaView>
   );
+}
+
+/** ready になったら、0.2秒で薄くして消す。消えたら shown が false になる */
+function useFadeOut(ready: boolean) {
+  const [opacity] = useState(() => new Animated.Value(1));
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    if (!ready || !shown) return;
+    const animation = Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true });
+    animation.start(({ finished }) => {
+      if (finished) setShown(false);
+    });
+    return () => animation.stop();
+  }, [ready, shown, opacity]);
+  return { opacity, shown };
 }
 
 const styles = StyleSheet.create({
