@@ -22,20 +22,20 @@ appId: com.knk1313.fukami
     text: "Photo, .*"
     index: 0
 
-# 仕上げる画面。最初は「カメラ」の面が開いている
+# 仕上げる画面。最初は「レンズ」の面が開いている
 - extendedWaitUntil:
-    visible: "色と明るさ"
+    visible: "調整"
     timeout: 60000
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: screenshots/edit-look
 
-- tapOn: "ぼかし"
+- tapOn: "レンズ"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: screenshots/edit-blur
 
-- tapOn: "色と明るさ"
+- tapOn: "調整"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: screenshots/edit-adjust
