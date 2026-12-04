@@ -10,16 +10,14 @@ import ExpoModulesCore
 class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   let onCameraReady = EventDispatcher()
   let onCameraError = EventDispatcher()
-  /** 露出・ホワイトバランス・ピントの今の値。変わったときだけ、間を空けて知らせる */
+  /** 長押しでピントと露出を固定しているか。触って合わせたときと、カメラを立ち上げ直したときに知らせる */
   let onCameraStatus = EventDispatcher()
-  /** ファインダーの明るさの分布と、白とびの割合。数えている間、間を空けて知らせる */
-  let onHistogram = EventDispatcher()
 
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
   private let photoOutput = AVCapturePhotoOutput()
   private let previewLayer: AVCaptureVideoPreviewLayer
-  /** 写り（LUT）とゼブラを重ねたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
+  /** 写り（LUT）を当てたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
   private let viewfinder = ViewfinderRenderer()
   // 以下は sessionQueue の上だけで触る
   private var configured = false
@@ -30,10 +28,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var pending: [Int64: PendingCapture] = [:]
   /** 使っているカメラ。設定が終わるまでは nil */
   private var device: AVCaptureDevice?
-  /** 撮る前の露出・ホワイトバランス・ピントの指定（CameraControls.swift） */
+  /** 触って合わせるピントと露出の指定（CameraControls.swift） */
   private var controls = CameraControlState()
-  private var statusTimer: DispatchSourceTimer?
-  private var lastStatus: [String: Any]?
   /** ファインダーに写りを当てるための映像を、セッションにつなげたか */
   private var viewfinderConnected = false
 
@@ -77,13 +73,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     previewLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(previewLayer)
     addSubview(viewfinder.view)
-    viewfinder.setHistogramHandler { [weak self] bins, clipped in
-      self?.onHistogram(["bins": bins, "clipped": clipped])
-    }
-  }
-
-  deinit {
-    statusTimer?.cancel()
   }
 
   override func layoutSubviews() {
@@ -123,9 +112,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private func stopSession() {
     sessionQueue.async { [weak self] in
       guard let self else { return }
-      // 画面に出ていない間は、今の値を読まない
-      self.statusTimer?.cancel()
-      self.statusTimer = nil
       if self.session.isRunning {
         self.session.stopRunning()
       }
@@ -159,8 +145,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       } else if let device = self.device {
         // 画面に戻ってきたとき。止めている間に、ほかのアプリがカメラの設定を変えていることがあるので、当て直す
         CameraControls.applyAll(device, self.controls)
-        self.lastStatus = nil
-        self.startStatusTimer()
+        self.emitStatus()
       }
       if !self.session.isRunning {
         self.session.startRunning()
@@ -202,8 +187,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     device = choice.device
     // 設定が終わる前に JS から届いた指定を、ここでまとめて当てる
     CameraControls.applyAll(choice.device, controls)
-    let controlRanges = CameraControls.ranges(choice.device)
-    startStatusTimer()
+    let pointOfInterest = CameraControls.pointOfInterestSupported(choice.device)
 
     let enabled = depthEnabled
     let rawKind = raw?.kind ?? "none"
@@ -218,7 +202,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "depthSupported": enabled,
         "rawFormat": rawKind,
         "device": deviceName,
-        "controls": controlRanges,
+        "pointOfInterest": pointOfInterest,
         "viewfinderLutSupported": viewfinderSupported,
       ]
       if let depthFormat {
@@ -317,19 +301,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     updateViewfinderFrames()
   }
 
-  /** 白とびしそうな所に、斜めの縞（ゼブラ）を重ねるか */
-  func setZebraEnabled(_ enabled: Bool) {
-    viewfinder.setZebra(enabled)
-    updateViewfinderFrames()
-  }
-
-  /** ヒストグラムを数えて、onHistogram で知らせるか */
-  func setHistogramEnabled(_ enabled: Bool) {
-    viewfinder.setHistogram(enabled)
-    updateViewfinderFrames()
-  }
-
-  /** 写りもゼブラもヒストグラムも使わないときは、映像を止めて電池を使わない */
+  /** 写りを当てないときは、映像を止めて電池を使わない */
   private func updateViewfinderFrames() {
     sessionQueue.async { [weak self] in
       guard let self, self.viewfinderConnected else { return }
@@ -368,49 +340,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
   }
 
-  /** 手動の露出（ISO とシャッター速度）。nil なら端末に任せる */
-  func setManualExposure(_ value: ManualExposure?) {
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.controls.manualExposure = value.map { (iso: Float($0.iso), duration: $0.duration) }
-      if let device = self.device {
-        CameraControls.updateExposure(device, self.controls)
-      }
-    }
-  }
-
-  func setExposureBias(_ value: Double) {
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.controls.exposureBias = Float(value)
-      if let device = self.device {
-        CameraControls.updateBias(device, self.controls)
-      }
-    }
-  }
-
-  /** ホワイトバランスの色温度（K）。nil なら端末に任せる */
-  func setWhiteBalance(_ value: Double?) {
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.controls.whiteBalance = value.map { Float($0) }
-      if let device = self.device {
-        CameraControls.updateWhiteBalance(device, self.controls)
-      }
-    }
-  }
-
-  /** ピントの位置（0が一番近く、1が一番遠い）。nil なら端末に任せる */
-  func setLensPosition(_ value: Double?) {
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.controls.lensPosition = value.map { Float($0) }
-      if let device = self.device {
-        CameraControls.updateFocus(device, self.controls)
-      }
-    }
-  }
-
   /**
    画面の (x, y)（この画面の左上からの点）に、ピントと露出を合わせる。lock なら、合わせた後で固定する。
    lock でなければ、前の固定を外して、合わせ続ける
@@ -427,31 +356,15 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         if let device = self.device {
           CameraControls.updatePoint(device, self.controls)
         }
-        self.emitStatus(force: true)
+        self.emitStatus()
       }
     }
   }
 
-  /** sessionQueue の上で呼ぶ。今の値を、4分の1秒ごとに読んで知らせる */
-  private func startStatusTimer() {
-    statusTimer?.cancel()
-    let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
-    timer.schedule(deadline: .now(), repeating: .milliseconds(250))
-    timer.setEventHandler { [weak self] in
-      self?.emitStatus(force: false)
-    }
-    timer.resume()
-    statusTimer = timer
-  }
-
-  /** sessionQueue の上で呼ぶ。前に知らせた値と同じなら知らせない（force のときは知らせる） */
-  private func emitStatus(force: Bool) {
-    guard let device, session.isRunning else { return }
-    let status = CameraControls.status(device, controls)
-    if !force, let lastStatus, NSDictionary(dictionary: lastStatus).isEqual(to: status) {
-      return
-    }
-    lastStatus = status
+  /** sessionQueue の上で呼ぶ。長押しで固定しているかを知らせる */
+  private func emitStatus() {
+    guard device != nil else { return }
+    let status = CameraControls.status(controls)
     DispatchQueue.main.async { [weak self] in
       self?.onCameraStatus(status)
     }
