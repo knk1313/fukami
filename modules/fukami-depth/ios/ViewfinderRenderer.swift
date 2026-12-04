@@ -68,10 +68,20 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     view.isHidden = true
     view.delegate = self
 
-    // ファインダーに描くだけなので、写真の大きさではなく、画面に出す大きさの映像で受け取る
-    output.deliversPreviewSizedOutputBuffers = true
+    // ファインダーに描くだけなので、写真の大きさではなく、画面に出す大きさの映像で受け取る。
+    // 自分で決めるには、先に自動の決め方を切る（切らずに決めると AVFoundation が例外を投げ、アプリが落ちる）。
+    // それでも受け付けない環境では、自動の大きさのまま受け取る
+    try? FukamiObjC.tryBlock {
+      self.output.automaticallyConfiguresOutputBufferDimensions = false
+      self.output.deliversPreviewSizedOutputBuffers = true
+    }
     output.alwaysDiscardsLateVideoFrames = true
-    output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+    // 受け付けない形式を頼むと例外になるので、受け止めて端末の既定の形式のまま受け取る
+    try? FukamiObjC.tryBlock {
+      self.output.videoSettings = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+      ]
+    }
     output.setSampleBufferDelegate(self, queue: queue)
   }
 
