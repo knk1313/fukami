@@ -88,6 +88,16 @@ export interface LookParams {
   rolloff: number;
   /** 色相の帯ごとの色づくり */
   colorBands: ColorBands;
+  /**
+   * 白黒。1で、色をなくして明るさだけにする。0〜1。
+   * 白黒にしてから、コントラストやS字の階調などを当てる（白黒の階調として効く）
+   */
+  monochrome: number;
+  /**
+   * 白黒のときに、レンズの前に置く色のフィルター。hue の色の光を通し、その反対の色を暗く写す。
+   * 黄（60）やオレンジ（30）で青空が暗くなり、雲が浮く。amount は 0〜1
+   */
+  monoFilter: ToneTint;
 }
 
 export const neutralLook: LookParams = {
@@ -104,6 +114,8 @@ export const neutralLook: LookParams = {
   tone: 0,
   rolloff: 0,
   colorBands: neutralColorBands,
+  monochrome: 0,
+  monoFilter: { hue: 60, amount: 0 },
 };
 
 /** 値の範囲。画面の調整と、読み込んだ値の検査に使う */
@@ -122,9 +134,12 @@ export const lookRanges = {
   bandHue: [-30, 30],
   bandSat: [-1, 1],
   bandLight: [-1, 1],
+  monochrome: [0, 1],
 } as const;
 
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
+
+type Vec3 = [number, number, number];
 /** ハイライトを抑え始める明るさ */
 const SHOULDER_FROM = 0.5;
 /** shoulder が1のとき、真っ白をどれだけ下げるか */
@@ -170,6 +185,25 @@ function luma(c: Rgb): number {
   return c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2];
 }
 
+/** 色相の、いちばん鮮やかな色（0〜1のRGB） */
+function hueColor(hue: number): Vec3 {
+  const h = (((hue % 360) + 360) % 360) / 60;
+  const x = 1 - Math.abs((h % 2) - 1);
+  return h < 1 ? [1, x, 0] : h < 2 ? [x, 1, 0] : h < 3 ? [0, 1, x] : h < 4 ? [0, x, 1] : h < 5 ? [x, 0, 1] : [1, 0, x];
+}
+
+/**
+ * 光の量（リニア）の色を、色のフィルター越しの白黒の明るさにする。
+ * フィルターがRGBそれぞれを通す割合を掛けてから輝度を取り、灰色の明るさが変わらないように割り戻す
+ */
+export function monoLuminance(linear: Rgb, filter: ToneTint): number {
+  const col = hueColor(filter.hue);
+  const k = Math.min(Math.max(filter.amount, 0), 1);
+  const t: Vec3 = [1 - k * (1 - col[0]), 1 - k * (1 - col[1]), 1 - k * (1 - col[2])];
+  const norm = luma(t);
+  return luma([linear[0] * t[0], linear[1] * t[1], linear[2] * t[2]]) / (norm > 0 ? norm : 1);
+}
+
 /** 色相から、明るさの偏りのない色の向き（合計0のRGB）を作る */
 function hueDirection(hue: number): Rgb {
   const h = (((hue % 360) + 360) % 360) / 60;
@@ -179,8 +213,6 @@ function hueDirection(hue: number): Rgb {
   const mean = (rgb[0] + rgb[1] + rgb[2]) / 3;
   return [rgb[0] - mean, rgb[1] - mean, rgb[2] - mean];
 }
-
-type Vec3 = [number, number, number];
 
 /** リニアな sRGB を OKLab に */
 function linearToOklab([r, g, b]: Rgb): Vec3 {
@@ -312,11 +344,15 @@ export function applyLook(params: LookParams, input: Rgb): [number, number, numb
   // 1. 露出と色温度・色かぶり（線形の光の量にかける）
   const gain = 2 ** params.exposure;
   const wb: Rgb = [1 + 0.12 * params.temperature, 1 - 0.06 * params.tint, 1 - 0.12 * params.temperature];
-  let c: [number, number, number] = [0, 1, 2].map((i) => clamp01(toEncoded(toLinear(input[i]) * gain * wb[i]))) as [
-    number,
-    number,
-    number,
-  ];
+  const lin = [0, 1, 2].map((i) => toLinear(input[i]) * gain * wb[i]) as Vec3;
+  let c: [number, number, number] = [clamp01(toEncoded(lin[0])), clamp01(toEncoded(lin[1])), clamp01(toEncoded(lin[2]))];
+
+  // 1.5 白黒（光の量のまま、色のフィルター越しの明るさにする）
+  if (params.monochrome > 0) {
+    const y = clamp01(toEncoded(monoLuminance(lin, params.monoFilter)));
+    const m = Math.min(params.monochrome, 1);
+    c = c.map((v) => v + (y - v) * m) as [number, number, number];
+  }
 
   // 2. コントラスト（0.5を中心に、傾きを変える）
   const k = 1 + params.contrast;

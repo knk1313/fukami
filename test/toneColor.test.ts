@@ -1,4 +1,4 @@
-import { applyLook, lookPresets, neutralColorBands, neutralLook, toneCurve, type LookParams } from "../src/lut";
+import { applyLook, lookPresets, monoLuminance, neutralColorBands, neutralLook, toneCurve, type LookParams } from "../src/lut";
 
 type C = [number, number, number];
 
@@ -141,5 +141,51 @@ describe("Rangefinder の色づくり", () => {
         prev = y;
       }
     }
+  });
+});
+
+describe("monochrome（白黒）", () => {
+  const mono: LookParams = { ...neutralLook, monochrome: 1 };
+  const colors: C[] = [
+    [0.8, 0.3, 0.2],
+    [0.2, 0.5, 0.9],
+    [0.3, 0.7, 0.3],
+    [0.95, 0.85, 0.4],
+  ];
+
+  it("1で色がなくなり、灰色の明るさは変わらない", () => {
+    for (const c of colors) expect(spread(applyLook(mono, c))).toBeLessThan(1e-9);
+    const gray = applyLook(mono, [0.5, 0.5, 0.5]);
+    for (const v of gray) expect(v).toBeCloseTo(0.5, 6);
+  });
+
+  it("フィルターなしでは、光の量の輝度の明るさになる（緑は赤や青より明るく写る）", () => {
+    const red = applyLook(mono, [1, 0, 0])[0];
+    const green = applyLook(mono, [0, 1, 0])[0];
+    const blue = applyLook(mono, [0, 0, 1])[0];
+    expect(green).toBeGreaterThan(red);
+    expect(red).toBeGreaterThan(blue);
+  });
+
+  it("黄色のフィルターで青空が暗く、赤や黄は明るく写る。灰色の明るさは変えない", () => {
+    const yellow: LookParams = { ...mono, monoFilter: { hue: 60, amount: 1 } };
+    const sky: C = [0.35, 0.55, 0.9];
+    const skin: C = [0.85, 0.6, 0.5];
+    expect(applyLook(yellow, sky)[0]).toBeLessThan(applyLook(mono, sky)[0] - 0.03);
+    expect(applyLook(yellow, skin)[0]).toBeGreaterThan(applyLook(mono, skin)[0]);
+    expect(monoLuminance([0.2, 0.2, 0.2], { hue: 60, amount: 1 })).toBeCloseTo(0.2, 9);
+    expect(monoLuminance([0.2, 0.2, 0.2], { hue: 0, amount: 0.7 })).toBeCloseTo(0.2, 9);
+  });
+
+  it("途中の値では、色を少し残す", () => {
+    const half = applyLook({ ...neutralLook, monochrome: 0.5 }, [0.8, 0.3, 0.2]);
+    expect(spread(half)).toBeGreaterThan(0.1);
+    expect(spread(half)).toBeLessThan(spread(applyLook(neutralLook, [0.8, 0.3, 0.2])));
+  });
+
+  it("Rangefinder Mono は白黒で、色の帯やS字の階調を足しても色が出ない", () => {
+    const preset = lookPresets.find((p) => p.id === "rangefinder-mono")!;
+    expect(preset.params.monochrome).toBe(1);
+    for (const c of colors) expect(spread(applyLook(preset.params, c))).toBeLessThan(1e-6);
   });
 });
