@@ -24,7 +24,7 @@ npm install
 npm run ios
 ```
 
-深度はシミュレーターでは取れないので、iPhoneの実機で動かします。配り方（無料のApple IDで入れる手順）は、mobile-foundationの`docs/distribution.md`に従います。
+深度はシミュレーターでは取れないので、iPhoneの実機で動かします。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。配り方の方針は、mobile-foundationの`docs/distribution.md`に従います。
 
 コマンドの一覧は[AGENTS.md](AGENTS.md)にあります。
 
