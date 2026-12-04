@@ -1,8 +1,9 @@
 import { Text } from "@knk1313/mobile-foundation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, StyleSheet, View } from "react-native";
+import { Animated, Image, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
 
 export type ToastTone = "success" | "info" | "danger";
@@ -16,7 +17,7 @@ export interface ToastMessage {
 
 /** 成功と案内は短く、誤りは読み切れるように長く出す（ミリ秒） */
 const DURATION: Record<ToastTone, number> = { success: 2500, info: 5000, danger: 6000 };
-const FADE_MS = 200;
+const LEAVE_MS = 220;
 
 /** 画面の上に、一時的に出すお知らせ。出したら一定時間で消える。新しいものは前のものと置き換える */
 export function useToast() {
@@ -44,40 +45,80 @@ export function ToastView({ toast, onHide }: ToastViewProps) {
 function ToastCard({ toast, onHide }: { toast: ToastMessage; onHide: () => void }) {
   const theme = useStageTheme();
   const insets = useSafeAreaInsets();
-  const [opacity] = useState(() => new Animated.Value(0));
+  // 0 = 画面の上の外、1 = 出ている位置。iPhone の通知のように、上からバネで降りてきて、上へ戻る
+  const [enter] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
-    Animated.timing(opacity, { toValue: 1, duration: FADE_MS, useNativeDriver: true }).start();
-    const timer = setTimeout(onHide, DURATION[toast.tone]);
+    Animated.spring(enter, { toValue: 1, ...springConfig }).start();
+    const timer = setTimeout(() => {
+      Animated.timing(enter, { toValue: 0, duration: LEAVE_MS, useNativeDriver: true }).start(onHide);
+    }, DURATION[toast.tone]);
     return () => clearTimeout(timer);
-  }, [toast.tone, onHide, opacity]);
+  }, [toast.tone, onHide, enter]);
 
   const accent = theme.colors[`${toast.tone}-solid`];
   return (
     <Animated.View
       pointerEvents="none"
       accessibilityLiveRegion="polite"
-      style={[styles.wrap, { top: insets.top + theme.spacing.s, paddingHorizontal: theme.spacing.m, opacity }]}
+      style={[
+        styles.wrap,
+        {
+          top: insets.top + theme.spacing.xs,
+          paddingHorizontal: theme.spacing.m,
+          opacity: enter.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1], extrapolate: "clamp" }),
+          transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [-90, 0] }) }, { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }],
+        },
+      ]}
     >
       <View
         accessibilityRole="alert"
         style={{
-          gap: theme.spacing.xs,
-          paddingVertical: theme.spacing.s,
-          paddingHorizontal: theme.spacing.m,
-          borderRadius: theme.frameRadius - theme.spacing.s,
-          borderLeftWidth: 4,
-          borderLeftColor: accent,
-          backgroundColor: theme.stage.sheet,
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: 12,
+          padding: 14,
+          // iPhone の通知バナーの形：大きな角丸、暗い半透明の面、細い縁、やわらかい影
+          borderRadius: 26,
+          backgroundColor: "rgba(44,44,46,0.92)",
+          borderWidth: 0.5,
+          borderColor: "rgba(255,255,255,0.14)",
+          shadowColor: "#000",
+          shadowOpacity: 0.3,
+          shadowRadius: 20,
+          shadowOffset: { width: 0, height: 10 },
         }}
       >
-        <Text variant="body">{toast.title}</Text>
-        {toast.detail ? <Text variant="small">{toast.detail}</Text> : null}
+        {/* アプリのアイコン。色の印は、アイコンの右下の小さな点に移す */}
+        <View>
+          <Image source={require("../../assets/icon.png")} style={{ width: 38, height: 38, borderRadius: 9 }} />
+          <View
+            style={{
+              position: "absolute",
+              right: -3,
+              bottom: -3,
+              width: 14,
+              height: 14,
+              borderRadius: 7,
+              backgroundColor: accent,
+              borderWidth: 2,
+              borderColor: "rgb(44,44,46)",
+            }}
+          />
+        </View>
+        <View style={styles.fill}>
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: "#fff" }}>{toast.title}</Text>
+          {toast.detail ? (
+            <Text style={{ fontSize: 15, lineHeight: 20, color: "rgba(255,255,255,0.72)" }}>{toast.detail}</Text>
+          ) : null}
+        </View>
+        <Text style={{ fontSize: 13, lineHeight: 20, color: "rgba(255,255,255,0.5)" }}>今</Text>
       </View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   wrap: { position: "absolute", left: 0, right: 0, zIndex: 10 },
 });

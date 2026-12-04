@@ -1,5 +1,9 @@
 import { Text } from "@knk1313/mobile-foundation";
-import { Pressable, ScrollView } from "react-native";
+import { useState } from "react";
+import { Animated, Pressable, ScrollView } from "react-native";
+
+import { springConfig } from "../features/motion";
+import { GlassSurface } from "./GlassSurface";
 
 import { useStageTheme } from "../theme/stage";
 
@@ -16,6 +20,8 @@ export interface ChoiceChipsProps {
   value: string | null;
   onChange: (id: string) => void;
   accessibilityLabel: string;
+  /** true なら、札を真ん中に寄せる */
+  centered?: boolean;
 }
 
 /**
@@ -23,7 +29,7 @@ export interface ChoiceChipsProps {
  * 写真の下の狭い所に収めるため、横に並べて流せる形にした fukami の部品（docs/ui.md）。
  * 見た目の高さは32px、押せる範囲は44px。選んでいる札は面と文字の色で示す。
  */
-export function ChoiceChips({ choices, value, onChange, accessibilityLabel }: ChoiceChipsProps) {
+export function ChoiceChips({ choices, value, onChange, accessibilityLabel, centered }: ChoiceChipsProps) {
   const theme = useStageTheme();
   const chipHeight = theme.spacing.ll;
   const slop = (theme.hitSize - chipHeight) / 2;
@@ -33,40 +39,46 @@ export function ChoiceChips({ choices, value, onChange, accessibilityLabel }: Ch
       showsHorizontalScrollIndicator={false}
       accessibilityRole="radiogroup"
       accessibilityLabel={accessibilityLabel}
-      contentContainerStyle={{ gap: theme.spacing.s, paddingVertical: slop }}
+      contentContainerStyle={{
+        gap: theme.spacing.s,
+        paddingVertical: slop,
+        ...(centered ? { flexGrow: 1, justifyContent: "center" } : null),
+      }}
     >
-      {choices.map((choice) => {
-        const selected = choice.id === value;
-        return (
+      {choices.map((choice) => (
+        <Chip key={choice.id} choice={choice} selected={choice.id === value} onChange={onChange} chipHeight={chipHeight} slop={slop} />
+      ))}
+    </ScrollView>
+  );
+}
+
+function Chip({ choice, selected, onChange, chipHeight, slop }: { choice: Choice; selected: boolean; onChange: (id: string) => void; chipHeight: number; slop: number }) {
+  const theme = useStageTheme();
+  // 押している間は少し縮み、離すとバネで戻る
+  const [scale] = useState(() => new Animated.Value(1));
+  const press = (to: number) => Animated.spring(scale, { toValue: to, ...springConfig }).start();
+  return (
           <Pressable
-            key={choice.id}
+            onPressIn={() => press(0.93)}
+            onPressOut={() => press(1)}
             accessibilityRole="radio"
             aria-checked={selected}
             accessibilityLabel={choice.label}
             accessibilityHint={choice.description}
             onPress={() => onChange(choice.id)}
             hitSlop={{ top: slop, bottom: slop }}
-            style={{
-              height: chipHeight,
-              justifyContent: "center",
-              paddingHorizontal: theme.spacing.m,
-              borderRadius: theme.radius.full,
-              backgroundColor: selected ? theme.stage.selected : theme.colors.muted,
-            }}
           >
-            <Text
-              variant="small"
-              numberOfLines={1}
-              style={{
-                fontWeight: theme.fontWeight.medium,
-                color: selected ? theme.stage.selectedForeground : theme.colors.foreground,
-              }}
-            >
-              {choice.label}
-            </Text>
+            <Animated.View style={{ transform: [{ scale }] }}>
+              <GlassSurface selected={selected} style={{ height: chipHeight, justifyContent: "center", paddingHorizontal: theme.spacing.m }}>
+                <Text
+                  variant="small"
+                  numberOfLines={1}
+                  style={{ fontWeight: theme.fontWeight.medium, color: selected ? "#1c1c1e" : "#ffffff" }}
+                >
+                  {choice.label}
+                </Text>
+              </GlassSurface>
+            </Animated.View>
           </Pressable>
-        );
-      })}
-    </ScrollView>
   );
 }
