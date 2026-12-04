@@ -26,6 +26,10 @@ appId: com.knk1313.fukami
 - extendedWaitUntil:
     visible: "調整"
     timeout: 60000
+# 写真の読み込みを待たずに開くので、仕上がった写真が出るまで待つ
+- extendedWaitUntil:
+    visible: "写真。2本指.*"
+    timeout: 60000
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: screenshots/edit-look
