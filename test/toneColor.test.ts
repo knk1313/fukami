@@ -114,7 +114,7 @@ describe("colorBands（色相の帯ごとの色づくり）", () => {
   });
 });
 
-describe("Rangefinder の色づくり", () => {
+describe("Classic の色づくり", () => {
   it("暗い灰色はより暗く、明るい灰色はより明るい（中間のコントラスト）", () => {
     expect(applyLook(rangefinder.params, [0.25, 0.25, 0.25])[1]).toBeLessThan(0.25);
     expect(applyLook(rangefinder.params, [0.75, 0.75, 0.75])[1]).toBeGreaterThan(0.75);
@@ -183,7 +183,7 @@ describe("monochrome（白黒）", () => {
     expect(spread(half)).toBeLessThan(spread(applyLook(neutralLook, [0.8, 0.3, 0.2])));
   });
 
-  it("Rangefinder Mono は白黒で、色の帯やS字の階調を足しても色が出ない", () => {
+  it("Mono は白黒で、色の帯やS字の階調を足しても色が出ない", () => {
     const preset = lookPresets.find((p) => p.id === "rangefinder-mono")!;
     expect(preset.params.monochrome).toBe(1);
     for (const c of colors) expect(spread(applyLook(preset.params, c))).toBeLessThan(1e-6);

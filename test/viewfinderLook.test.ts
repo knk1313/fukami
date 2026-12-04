@@ -20,8 +20,8 @@ describe("viewfinderLut", () => {
     expect(viewfinderLut("leica-m6")).toBe(viewfinderLut("leica-m6"));
   });
 
-  it("札にはフィルターの名前を出す。カメラの名前は英語のまま", () => {
-    expect(lookName(NO_LOOK_ID)).toBe("iPhone");
-    expect(lookName("leica-m6")).toBe("Leica M6");
+  it("プルダウンにはフィルターの名前を出す。何も当てないときは None", () => {
+    expect(lookName(NO_LOOK_ID)).toBe("None");
+    expect(lookName("leica-m6")).toBe("Film");
   });
 });

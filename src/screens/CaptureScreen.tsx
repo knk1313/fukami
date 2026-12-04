@@ -11,14 +11,14 @@ import FukamiDepth, {
   type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
-import { ChoiceChips } from "../components/ChoiceChips";
 import { GlassButton } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
 import { LibraryButton } from "../components/LibraryButton";
+import { PullDownMenu } from "../components/PullDownMenu";
 import { Shutter } from "../components/Shutter";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { cameraChoices } from "../features/cameraChoices";
-import { NO_LOOK_ID, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
+import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
@@ -213,19 +213,28 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      {/* 上の列：グリッドの切り替え（アイコン） */}
+      {/* 上の列：グリッドの切り替え（アイコン）と、写りの選択。写りの選択は、仕上げる画面と同じプルダウンにする */}
       <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
-        {hasCamera ? (
-          <GlassButton
-            icon="grid"
-            size={32}
-            selected={gridOn}
-            accessibilityLabel="グリッド"
-            onPress={() => setGridOn(!gridOn)}
-            // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
-            onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
-          />
-        ) : null}
+        <View style={{ width: theme.hitSize }}>
+          {hasCamera ? (
+            <GlassButton
+              icon="grid"
+              size={32}
+              selected={gridOn}
+              accessibilityLabel="グリッド"
+              onPress={() => setGridOn(!gridOn)}
+              // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
+              onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
+            />
+          ) : null}
+        </View>
+        <View style={styles.title}>
+          {hasCamera ? (
+            <PullDownMenu choices={cameraChoices} value={lookKey} onChange={setLookId} fallbackLabel={NO_LOOK_NAME} accessibilityLabel="フィルター" />
+          ) : null}
+        </View>
+        {/* プルダウンを真ん中に保つため、右にも左と同じ幅の場所を取る */}
+        <View style={{ width: theme.hitSize }} />
       </View>
 
       {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする */}
@@ -296,15 +305,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         </View>
       </View>
 
-      {/* カメラの選択。最初は iPhone（フィルターなし） */}
-      {hasCamera ? (
-        <View style={{ marginTop: theme.spacing.s, paddingHorizontal: theme.spacing.m }}>
-          <ChoiceChips choices={cameraChoices} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
-        </View>
-      ) : null}
-
-      {/* 下の列：写真から選ぶ、シャッター */}
-      <View style={[styles.controls, styles.fill, { paddingHorizontal: theme.spacing.l }]}>
+      {/* 下の列：写真から選ぶ、シャッター。ファインダーの下に残った高さの真ん中に置く。狭い画面でも欠けないよう、シャッターと上下の余白の分の高さは必ず取る */}
+      <View style={[styles.controls, styles.fill, { minHeight: theme.shutterSize + theme.spacing.m * 2, paddingHorizontal: theme.spacing.l }]}>
         <View style={styles.side}>
           <LibraryButton thumbnailUri={latestUri} onPress={pick} disabled={busy !== null} pending={busy === "pick"} />
         </View>
@@ -330,6 +332,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
   bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  title: { flex: 1, alignItems: "center" },
   overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },
   ring: { position: "absolute", borderWidth: 1.5 },
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る

@@ -5,8 +5,15 @@ import { Animated, Modal, Pressable, StyleSheet, useWindowDimensions } from "rea
 
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
-import type { Choice } from "./ChoiceChips";
 import { GlassSurface } from "./GlassSurface";
+
+/** プルダウンの選択肢 */
+export interface Choice {
+  id: string;
+  label: string;
+  /** 読み上げで、名前のあとに伝える説明 */
+  description?: string;
+}
 
 export interface PullDownMenuProps {
   choices: readonly Choice[];
@@ -26,7 +33,7 @@ const ROW_HEIGHT = 44;
 
 /**
  * iPhone のプルダウンメニュー（UIMenu）のように、触ると、ボタンの下に、選択肢の面がバネで開く。
- * 選んでいるものには、チェックが付く。面の外を触ると閉じる。fukami の部品（docs/ui.md）
+ * 選んでいるものには、チェックが付く。面の外を触ると閉じる。撮る画面と仕上げる画面の写りの選択に使う、fukami の部品（docs/ui.md）
  */
 export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessibilityLabel }: PullDownMenuProps) {
   const theme = useStageTheme();
@@ -110,6 +117,8 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
               <Pressable
                 key={choice.id}
                 accessibilityRole="menuitem"
+                accessibilityLabel={choice.label}
+                accessibilityHint={choice.description}
                 accessibilityState={{ selected }}
                 onPress={() => hide(() => onChange(choice.id))}
                 style={({ pressed }) => ({

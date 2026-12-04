@@ -1,15 +1,19 @@
 import { blurAmountFor, lookPresets } from "../src/lut";
 
 describe("lookPresets", () => {
-  it("名前を英語のまま、Leica M6 と Rangefinder と Rangefinder Mono を用意する", () => {
-    expect(lookPresets.map((p) => p.name)).toEqual(["Leica M6", "Rangefinder", "Rangefinder Mono"]);
+  it("名前を短い英語にそろえ、Film と Classic と Mono を用意する", () => {
+    expect(lookPresets.map((p) => p.name)).toEqual(["Film", "Classic", "Mono"]);
+  });
+
+  it("名前を変えても、引き継ぎに使う id は変えない", () => {
+    expect(lookPresets.map((p) => p.id)).toEqual(["leica-m6", "rangefinder", "rangefinder-mono"]);
   });
 
   it("id は重ならない", () => {
     expect(new Set(lookPresets.map((p) => p.id)).size).toBe(lookPresets.length);
   });
 
-  it("Leica M6 の特徴：低コントラスト、暗部の持ち上げ、光のにじみ、3:2、粒子", () => {
+  it("Film（Leica M6 が目安）の特徴：低コントラスト、暗部の持ち上げ、光のにじみ、3:2、粒子", () => {
     const [leica] = lookPresets;
     expect(leica.params.contrast).toBeLessThan(0);
     expect(leica.params.shadowLift).toBeGreaterThan(0);
@@ -21,7 +25,7 @@ describe("lookPresets", () => {
   });
 });
 
-describe("Rangefinder の効果", () => {
+describe("Classic の効果", () => {
   const rf = lookPresets.find((p) => p.id === "rangefinder")!;
 
   it("明るいレンズの開放らしく、周辺減光と口径食があり、細部をくっきりさせ、粒子はない", () => {

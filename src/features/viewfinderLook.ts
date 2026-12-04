@@ -32,10 +32,10 @@ export function viewfinderLut(lookId: string): ViewfinderLut | null {
   return made;
 }
 
-/** 何も当てないときの名前。iPhone の写りのまま、という意味で、カメラの名前にそろえる */
-export const NO_LOOK_NAME = "iPhone";
+/** 何も当てないときの名前。ほかの写りの名前にそろえて、短い英語にする */
+export const NO_LOOK_NAME = "None";
 
-/** フィルターの名前。札に出す。カメラの名前は英語のまま */
+/** フィルターの名前。プルダウンに出す */
 export function lookName(lookId: string): string {
   if (lookId === NO_LOOK_ID) return NO_LOOK_NAME;
   return lookPresets.find((p) => p.id === lookId)?.name ?? lookId;
