@@ -1,0 +1,144 @@
+name: 写りの見比べ
+
+# 写り（LUT・効果・シェーダー）にかかわる PR で、見本の写真に None・Film・Classic・Mono を当てた画像を作り、PR にコメントする。
+# アプリは動かさず、アプリと同じコードを Node で動かす（scripts/compare/compare.cjs）。
+# PR の元のブランチ（変える前）と PR（変えた後）の両方を描いて並べる。
+on:
+  pull_request:
+    paths:
+      - "src/lut/**"
+      - "src/render/**"
+      - "scripts/compare/**"
+      - ".github/workflows/look-compare.yml"
+
+# 画像を置くブランチ（look-compare）への push、見本の写真を PR のブランチに足す push、PR へのコメントに使う
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    # フォークの PR と Dependabot には書き込みの権限がないので動かさない
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    env:
+      TOOLS: ${{ runner.temp }}/tools
+      WORK: ${{ runner.temp }}/compare
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      # 非公開の mobile-foundation が要る npm ci はせず、描くのに要る2つだけを入れる（版は package-lock.json と同じ）
+      - name: TypeScript と CanvasKit を入れる
+        run: npm install --prefix "$TOOLS" --no-save --no-audit --no-fund typescript@6.0.3 canvaskit-wasm@0.41.0
+      # 見本の写真がリポジトリになければ、photos.json の出典から取ってきて、PR のブランチに足す
+      - name: 見本の写真をそろえる
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANVASKIT_DIR: ${{ runner.temp }}/tools
+        run: |
+          node scripts/compare/compare.cjs prepare scripts/compare/photos.json scripts/compare/photos
+          if [ -n "$(git status --porcelain scripts/compare/photos)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add scripts/compare/photos
+            git commit -qm "test: 写りの見比べに使う見本の写真を足す"
+            git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_HEAD_REF}"
+          fi
+      - name: 変える前と後の写りのコードを JavaScript にする
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          compile() {
+            "$TOOLS/node_modules/.bin/tsc" --ignoreConfig --noCheck --skipLibCheck --target es2022 \
+              --module nodenext --moduleResolution nodenext --rootDir "$1/src" --outDir "$2" \
+              "$1/src/lut/presets.ts" "$1/src/lut/texture.ts" "$1/src/lut/builder.ts" "$1/src/render/lookShader.ts"
+          }
+          git worktree add -q "$WORK/base" "$BASE_SHA"
+          compile "$WORK/base" "$WORK/js-before"
+          compile "$PWD" "$WORK/js-after"
+      - name: 見本の写真に写りを当てる
+        env:
+          CANVASKIT_DIR: ${{ runner.temp }}/tools
+        run: |
+          node scripts/compare/compare.cjs render "$WORK/js-before" scripts/compare/photos scripts/compare/photos.json "$WORK/out/before"
+          node scripts/compare/compare.cjs render "$WORK/js-after" scripts/compare/photos scripts/compare/photos.json "$WORK/out/after"
+      # 画像は、コードと混ざらないように、別の履歴のブランチ（look-compare）の pr-番号/ に置く。前の画像は消す
+      - name: 画像を look-compare ブランチに置く
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          DIR="pr-${PR}/${SHA::7}"
+          mkdir -p "$WORK/branch" && cd "$WORK/branch"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            if git fetch -q --depth=1 origin look-compare; then
+              git checkout -q -B look-compare FETCH_HEAD
+            else
+              git checkout -q --orphan look-compare
+            fi
+            rm -rf "pr-${PR}"
+            mkdir -p "$DIR"
+            cp -R "$WORK/out/before" "$WORK/out/after" "$DIR/"
+            git add -A "pr-${PR}"
+            git commit -qm "PR #${PR} の写りの見比べ (${SHA::7})" || break
+            if git push -q origin look-compare; then break; fi
+            sleep $((attempt * 5))
+          done
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+      - name: PR にコメントする
+        uses: actions/github-script@v9
+        env:
+          DIR: ${{ steps.publish.outputs.dir }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const marker = "<!-- fukami-look-compare -->";
+            const work = process.env.WORK;
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const base = `https://raw.githubusercontent.com/${owner}/${repo}/look-compare/${process.env.DIR}`;
+            const photos = JSON.parse(fs.readFileSync("scripts/compare/photos.json", "utf8"));
+            const read = (side) => JSON.parse(fs.readFileSync(path.join(work, "out", side, "manifest.json"), "utf8"));
+            const before = read("before");
+            const after = read("after");
+            const cell = (side, photo, look) => `<img src="${base}/${side}/${photo}-${look.id}.jpg" width="200" alt="${look.name}">`;
+            const row = (label, side, manifest, photo) => `| ${label} | ${manifest.looks.map((l) => cell(side, photo, l)).join(" | ")} |`;
+            const lines = [marker, "## 写りの見比べ", ""];
+            for (const photo of photos) {
+              lines.push(`### ${photo.title}`, "");
+              lines.push(`| | ${after.looks.map((l) => l.name).join(" | ")} |`);
+              lines.push(`|---|${after.looks.map(() => "---").join("|")}|`);
+              lines.push(row("変える前", "before", before, photo.id));
+              lines.push(row("変えた後", "after", after, photo.id));
+              lines.push("", `写真：[${photo.title}](${photo.page})（${photo.author}、${photo.license}）`, "");
+            }
+            lines.push(
+              "アプリと同じ LUT とシェーダーを、CanvasKit（Skia の WebAssembly 版）で描いています。",
+              "写真は 4:3 に切ってから当てます。深度はないものとして描くので、ぼけは出ません。",
+              "変える前の列の名前は、変えた後の名前で出しています。",
+            );
+            const body = lines.join("\n");
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(marker));
+            if (mine) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
