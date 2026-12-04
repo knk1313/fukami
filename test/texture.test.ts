@@ -1,5 +1,14 @@
 import { buildLut, lookPresets, lutToTexture, MAX_TEXTURE_LUT_SIZE, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
-import { cocRadius, depthScaleFor, depthUnit, lookUniforms, MAX_COC_RATIO, RAW_DEPTH_SCALE } from "../src/render/lookShader";
+import {
+  cocRadius,
+  depthScaleFor,
+  depthUnit,
+  HIGHLIGHT_GAIN,
+  highlightBoost,
+  lookUniforms,
+  MAX_COC_RATIO,
+  RAW_DEPTH_SCALE,
+} from "../src/render/lookShader";
 
 /** GPUの線形補間（画素の中心が整数+0.5）をまねて、LUTの画像を読む */
 function bilinear(tex: LutTexture, x: number, y: number): [number, number, number] {
@@ -136,5 +145,22 @@ describe("depthScaleFor", () => {
     expect(depthUnit(inNear, near)).toBeCloseTo(depthUnit(inFar, far), 6);
     // 0.5m（視差 2/m）が 1 に当たる
     expect(depthUnit(1, depthScaleFor({ accuracy: "absolute", min: 0, max: 2 }))).toBeCloseTo(1, 6);
+  });
+});
+
+describe("玉ぼけの明るさ（highlightBoost）", () => {
+  it("暗い所と中間の色は、リニアにするだけで持ち上げない", () => {
+    const [r] = highlightBoost([0.5, 0.5, 0.5]);
+    expect(r).toBeCloseTo(Math.pow(0.5, 2.2), 6);
+  });
+
+  it("真っ白は 1 + HIGHLIGHT_GAIN 倍の光になる", () => {
+    expect(highlightBoost([1, 1, 1])).toEqual([1 + HIGHLIGHT_GAIN, 1 + HIGHLIGHT_GAIN, 1 + HIGHLIGHT_GAIN]);
+  });
+
+  it("明るいほど、なめらかに強く持ち上げる", () => {
+    const gains = [0.8, 0.85, 0.9, 0.95, 1].map((v) => highlightBoost([v, v, v])[0] / Math.pow(v, 2.2));
+    for (let i = 1; i < gains.length; i++) expect(gains[i]).toBeGreaterThan(gains[i - 1]);
+    expect(gains[0]).toBeCloseTo(1, 6);
   });
 });

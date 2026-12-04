@@ -1,3 +1,8 @@
+/** 玉ぼけにし始める明るさ（sRGB の輝度、0〜1） */
+export const HIGHLIGHT_FROM = 0.8;
+/** 真っ白な所の光を、ぼかす前に何倍足すか。0 なら玉ぼけにしない */
+export const HIGHLIGHT_GAIN = 3;
+
 /**
  * 写真に「深度のぼけ」と「LUT」を当てるシェーダー（SkSL）。
  *
@@ -10,6 +15,7 @@
  * ぼけの大きさ（錯乱円の半径）は、ピント面との視差の差に比例させる。
  * 画素ごとに、自分の錯乱円の円板の中から SAMPLES 点を集めて平均する。
  * 集めた点は、その点のぼけが自分まで届くときだけ数える（ピントの合った物が、ぼけた背景ににじまない）。
+ * 集めるときは、色をおよそリニアな光に戻し、明るい所を持ち上げてから平均する。明るい点が、丸い玉ぼけとして広がる。
  *
  * uniform の並びを変えたら、lookUniforms も合わせて直す。
  */
@@ -31,6 +37,9 @@ uniform float depthScale;
 uniform float depthOffset;
 
 const int SAMPLES = 48;
+// 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光にしてから集める（JS の highlightBoost と同じ）
+const float HIGHLIGHT_FROM = ${HIGHLIGHT_FROM.toFixed(4)};
+const float HIGHLIGHT_GAIN = ${HIGHLIGHT_GAIN.toFixed(4)};
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
 
@@ -65,11 +74,28 @@ float4 sourceAt(float2 q, float softness) {
   return mix(float4(photo.eval(q)), float4(soft.eval(q)), softness);
 }
 
+// 写真の色（sRGB、アルファを掛けた値）を、およそリニアな光にし、明るい所を持ち上げる
+float4 lightAt(float2 q, float softness) {
+  float4 c = sourceAt(q, softness);
+  float a = max(c.a, 0.0001);
+  float3 rgb = clamp(c.rgb / a, 0.0, 1.0);
+  float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+  float3 light = pow(rgb, float3(2.2)) * (1.0 + HIGHLIGHT_GAIN * smoothstep(HIGHLIGHT_FROM, 1.0, luma));
+  return float4(light * c.a, c.a);
+}
+
+// 集めた光を、写真の色に戻す。持ち上げた明るさは 1 で切る
+float4 toColor(float4 light) {
+  float a = max(light.a, 0.0001);
+  float3 rgb = pow(clamp(light.rgb / a, 0.0, 1.0), float3(1.0 / 2.2));
+  return float4(rgb * light.a, light.a);
+}
+
 float4 bokeh(float2 p, float coc) {
   float softness = smoothstep(softFrom * 0.5, softFrom, coc);
   // 点と点の間隔のおよそ。届くかどうかの境目を、この幅でなだらかにする
   float spacing = max(coc * 0.26, 1.0);
-  float4 sum = sourceAt(p, softness);
+  float4 sum = lightAt(p, softness);
   float total = 1.0;
   for (int i = 0; i < SAMPLES; i++) {
     float t = (float(i) + 0.5) / float(SAMPLES);
@@ -77,10 +103,10 @@ float4 bokeh(float2 p, float coc) {
     float a = float(i) * GOLDEN_ANGLE;
     float2 q = p + float2(cos(a), sin(a)) * r;
     float w = clamp((cocAt(depthAt(q)) - r) / spacing + 1.0, 0.0, 1.0);
-    sum += sourceAt(q, softness) * w;
+    sum += lightAt(q, softness) * w;
     total += w;
   }
-  return sum / total;
+  return toColor(sum / total);
 }
 
 half4 main(float2 p) {
@@ -205,4 +231,16 @@ export function cocRadius(
 ): number {
   const { cocPerUnit, cocLimit } = cocParams(u, longSide);
   return Math.min(Math.max(Math.abs(depth - u.focusDepth) - u.focusRange, 0) * cocPerUnit, cocLimit);
+}
+
+/**
+ * シェーダーの lightAt と同じ計算（アルファは 1 とする）。sRGB の色（0〜1）を、明るい所を持ち上げたリニアな光にする。
+ * 端末の外で確かめるために、JSでも同じ式を持つ。式を変えたら lookShaderSource も直す。
+ */
+export function highlightBoost(rgb: [number, number, number]): [number, number, number] {
+  const [r, g, b] = rgb.map((v) => Math.min(Math.max(v, 0), 1));
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const t = Math.min(Math.max((luma - HIGHLIGHT_FROM) / (1 - HIGHLIGHT_FROM), 0), 1);
+  const gain = 1 + HIGHLIGHT_GAIN * t * t * (3 - 2 * t);
+  return [r, g, b].map((v) => Math.pow(v, 2.2) * gain) as [number, number, number];
 }
