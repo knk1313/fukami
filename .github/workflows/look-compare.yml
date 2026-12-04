@@ -82,7 +82,8 @@ jobs:
               --module nodenext --moduleResolution nodenext --rootDir "$1/src" --outDir "$2" \
               "$1/src/lut/presets.ts" "$1/src/lut/texture.ts" "$1/src/lut/builder.ts" "$1/src/render/lookShader.ts"
           }
-          git worktree add -q "$WORK/base" "$BASE_SHA"
+          # 変える前は、PR が枝分かれした所にする（元のブランチの先には、この PR と関係ない変更が入っていることがある）
+          git worktree add -q "$WORK/base" "$(git merge-base "$BASE_SHA" HEAD)"
           compile "$WORK/base" "$WORK/js-before"
           compile "$PWD" "$WORK/js-after"
       # ぼけを CPU で描くので時間がかかる。変える前と後を、別々のプロセスで同時に描く
@@ -108,20 +109,28 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          pushed=0
           for attempt in 1 2 3; do
             if git fetch -q --depth=1 origin look-compare; then
               git checkout -q -B look-compare FETCH_HEAD
             else
+              # まだブランチがないときは、別の履歴で作り直す（前の試しで作ったものは捨てる）
+              git checkout -q --detach 2>/dev/null || true
+              git branch -q -D look-compare 2>/dev/null || true
               git checkout -q --orphan look-compare
             fi
             rm -rf "pr-${PR}"
             mkdir -p "$DIR"
             cp -R "$WORK/out/before" "$WORK/out/after" "$DIR/"
             git add -A "pr-${PR}"
-            git commit -qm "PR #${PR} の写りの見比べ (${SHA::7})" || break
-            if git push -q origin look-compare; then break; fi
+            git commit -qm "PR #${PR} の写りの見比べ (${SHA::7})" || { pushed=1; break; }
+            if git push -q origin look-compare; then pushed=1; break; fi
             sleep $((attempt * 5))
           done
+          if [ "$pushed" != 1 ]; then
+            echo "look-compare ブランチに push できませんでした" >&2
+            exit 1
+          fi
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
       # PR の説明の、スクリーンショットの欄の印（look-compare:start と end）の間を、画像の表に書き換える。
       # 印がなければ、PR にコメントする（前のコメントがあれば書き換える）
@@ -146,7 +155,9 @@ jobs:
             const before = read("before");
             const after = read("after");
             const cell = (side, photo, look) => `<img src="${base}/${side}/${photo}-${look.id}.jpg" width="200" alt="${look.name}">`;
-            const row = (label, side, manifest, photo) => `| ${label} | ${manifest.looks.map((l) => cell(side, photo, l)).join(" | ")} |`;
+            // 列は変えた後の写りの順。変える前は id で合わせ、変える前になかった写りは空ける
+            const row = (label, side, manifest, photo) =>
+              `| ${label} | ${after.looks.map((l) => (manifest.looks.some((m) => m.id === l.id) ? cell(side, photo, l) : "（なし）")).join(" | ")} |`;
             const lines = [];
             for (const photo of photos) {
               lines.push(`| | ${after.looks.map((l) => l.name).join(" | ")} |`);
