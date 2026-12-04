@@ -21,7 +21,7 @@ public class FukamiDepthModule: Module {
     }
 
     View(FukamiDepthCameraView.self) {
-      Events("onCameraReady", "onCameraError", "onCameraStatus")
+      Events("onCameraReady", "onCameraError", "onCameraStatus", "onHistogram")
 
       // false なら、iOS が許す端末でシャッター音を消す
       Prop("shutterSoundEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
@@ -48,6 +48,15 @@ public class FukamiDepthModule: Module {
       // ファインダーに当てる写り（docs/capture.md）。null なら当てない
       Prop("viewfinderLut") { (view: FukamiDepthCameraView, value: ViewfinderLut?) in
         view.setViewfinderLut(value)
+      }
+
+      // 白とびを撮る前に確かめるための、ゼブラとヒストグラム（docs/capture.md）
+      Prop("zebraEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
+        view.setZebraEnabled(enabled)
+      }
+
+      Prop("histogramEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
+        view.setHistogramEnabled(enabled)
       }
 
       // 触った場所にピントと露出を合わせる。lock なら合わせた後で固定する

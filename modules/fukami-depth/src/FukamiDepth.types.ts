@@ -72,7 +72,10 @@ export interface CameraReadyEvent {
   shutterSoundSuppressionSupported: boolean;
   /** 撮る前に変えられる範囲（docs/capture.md） */
   controls: CameraControlRanges;
-  /** ファインダーに写りを当てられるか。映像の出力をつなぐと深度やRAWで撮れなくなる機種などでは false */
+  /**
+   * ファインダーに写りを当てられるか。ゼブラとヒストグラムも、これが true のときだけ使える。
+   * 映像の出力をつなぐと深度やRAWで撮れなくなる機種などでは false
+   */
   viewfinderLutSupported: boolean;
 }
 
@@ -96,6 +99,12 @@ export interface DepthCameraViewProps {
   lensPosition?: number | null;
   /** ファインダーに当てる写り（LUT）。null なら当てない（docs/capture.md） */
   viewfinderLut?: ViewfinderLut | null;
+  /** 白とびしそうな所に、斜めの縞（ゼブラ）を重ねるか（docs/capture.md） */
+  zebraEnabled?: boolean;
+  /** ヒストグラムを数えて、onHistogram で知らせるか */
+  histogramEnabled?: boolean;
+  /** ファインダーの明るさの分布。histogramEnabled の間、5分の1秒ごとに届く */
+  onHistogram?: (event: { nativeEvent: HistogramEvent }) => void;
   /** 露出・ホワイトバランス・ピントの今の値。4分の1秒ごとに読み、札に出す細かさで変わったときと、触って合わせたときに届く */
   onCameraStatus?: (event: { nativeEvent: CameraStatusEvent }) => void;
 }
@@ -158,4 +167,12 @@ export interface CameraStatusEvent {
 export interface ViewfinderLut {
   size: number;
   data: number[];
+}
+
+/** ファインダーの明るさの分布。写りを当てる前の映像で数える */
+export interface HistogramEvent {
+  /** 暗い方から明るい方へ、64段に分けた画素の割合（合わせて1） */
+  bins: number[];
+  /** 白とびしている（8ビットで250以上の）画素の割合（0〜1） */
+  clipped: number;
 }

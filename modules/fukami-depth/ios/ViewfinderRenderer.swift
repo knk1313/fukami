@@ -11,9 +11,9 @@ struct ViewfinderLut: Record {
 }
 
 /**
- ファインダーに写り（LUT）を当てて描く（docs/capture.md）。
- カメラの映像を AVCaptureVideoDataOutput で受け取り、Core Image で LUT を当てて MTKView に描く。
- 何も当てないときは描かずに隠し、いつもの AVCaptureVideoPreviewLayer をそのまま見せる
+ ファインダーに写り（LUT）とゼブラを重ねて描き、ヒストグラムを数える（docs/capture.md）。
+ カメラの映像を AVCaptureVideoDataOutput で受け取り、Core Image で LUT とゼブラを当てて MTKView に描く。
+ どちらも当てないときは描かずに隠し、いつもの AVCaptureVideoPreviewLayer をそのまま見せる
  */
 final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, MTKViewDelegate {
   let output = AVCaptureVideoDataOutput()
@@ -26,11 +26,26 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   private let context: CIContext
   private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
+  /** ヒストグラムの段の数 */
+  static let histogramBins = 64
+  /** ヒストグラムを知らせる間隔（秒） */
+  private static let histogramInterval: CFTimeInterval = 0.2
+  /** 白とびと見なす明るさ（8ビットの Y） */
+  private static let clipLevel = 250
+  /** ゼブラを出す明るさ（表示の明るさで0〜1） */
+  private static let zebraLevel: Float = 0.95
+
   // 以下は lock を取って触る（映像の queue と、main と、JS から届く設定の間で分け合う）
   private let lock = NSLock()
   private var lutFilter: CIFilter?
+  private var zebraEnabled = false
+  private var histogramEnabled = false
+  /** ヒストグラムを数えたら、main の上で呼ぶ。bins は段ごとの割合、clipped は白とびの割合 */
+  private var histogramHandler: (([Double], Double) -> Void)?
   private var latest: CIImage?
   private var drawScheduled = false
+  // 以下は映像の queue の上だけで触る
+  private var lastHistogram: CFTimeInterval = 0
 
   override init() {
     let device = MTLCreateSystemDefaultDevice()
@@ -87,33 +102,98 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     }
     lock.lock()
     lutFilter = filter
-    if filter == nil {
+    lock.unlock()
+    hideIfIdle()
+  }
+
+  /** ゼブラを出すか。どのスレッドから呼んでもよい */
+  func setZebra(_ enabled: Bool) {
+    lock.lock()
+    zebraEnabled = enabled
+    lock.unlock()
+    hideIfIdle()
+  }
+
+  /** ヒストグラムを数えるか。どのスレッドから呼んでもよい */
+  func setHistogram(_ enabled: Bool) {
+    lock.lock()
+    histogramEnabled = enabled
+    lock.unlock()
+  }
+
+  /** ヒストグラムを数えたときに呼ぶものを決める。main の上で呼ぶ */
+  func setHistogramHandler(_ handler: (([Double], Double) -> Void)?) {
+    lock.lock()
+    histogramHandler = handler
+    lock.unlock()
+  }
+
+  /**
+   写りもゼブラも当てないなら、重ねた画面を隠す。
+   出すのは、当てた映像が届いてから（captureOutput）。届かないうちに、黒い画面で previewLayer を隠さないため
+   */
+  private func hideIfIdle() {
+    lock.lock()
+    let idle = !overlayActive
+    if idle {
       latest = nil
     }
     lock.unlock()
-    // 出すのは、写りを当てた映像が届いてから（captureOutput）。届かないうちに、黒い画面で previewLayer を隠さないため
-    if filter == nil {
+    if idle {
       DispatchQueue.main.async { [weak self] in
-        self?.view.isHidden = true
+        guard let self else { return }
+        // 待っている間に、また当てていたら隠さない
+        self.lock.lock()
+        let stillIdle = !self.overlayActive
+        self.lock.unlock()
+        if stillIdle {
+          self.view.isHidden = true
+        }
       }
     }
   }
 
-  /** 映像を受け取る必要があるか。何も当てないときは、映像を止めて電池を使わない */
+  /** 重ねた画面に描くものがあるか。lock を取ってから読む */
+  private var overlayActive: Bool { lutFilter != nil || zebraEnabled }
+
+  /** 映像を受け取る必要があるか。何も当てず、数えもしないときは、映像を止めて電池を使わない */
   var needsFrames: Bool {
     lock.lock()
     defer { lock.unlock() }
-    return lutFilter != nil
+    return overlayActive || histogramEnabled
   }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
     lock.lock()
     let filter = lutFilter
+    let zebra = zebraEnabled
+    let histogram = histogramEnabled
+    let handler = histogramHandler
     lock.unlock()
-    guard let filter else { return }
-    filter.setValue(CIImage(cvPixelBuffer: pixelBuffer), forKey: kCIInputImageKey)
-    guard let image = filter.outputImage else { return }
+
+    if histogram, let handler {
+      let now = CACurrentMediaTime()
+      if now - lastHistogram >= Self.histogramInterval, let counted = Self.countHistogram(pixelBuffer) {
+        lastHistogram = now
+        DispatchQueue.main.async {
+          handler(counted.bins, counted.clipped)
+        }
+      }
+    }
+
+    guard filter != nil || zebra else { return }
+    let input = CIImage(cvPixelBuffer: pixelBuffer)
+    var image = input
+    if let filter {
+      filter.setValue(input, forKey: kCIInputImageKey)
+      guard let output = filter.outputImage else { return }
+      image = output
+    }
+    if zebra {
+      // 白とびは、写りを当てる前の映像で調べる（写りで明るさを変えても、撮れる明るさは変わらないため）
+      image = Self.zebra(over: image, from: input)
+    }
     lock.lock()
     latest = image
     let schedule = !drawScheduled
@@ -122,9 +202,9 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     if schedule {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        // 待っている間に、写りを外していたら描かない
+        // 待っている間に、写りもゼブラも外していたら描かない
         self.lock.lock()
-        let active = self.lutFilter != nil
+        let active = self.overlayActive
         if !active {
           self.drawScheduled = false
         }
@@ -138,6 +218,78 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         self.view.draw()
       }
     }
+  }
+
+  /**
+   Y（明るさ）の面から、ヒストグラムと白とびの割合を数える。
+   画面の明るさの分布を見るだけなので、縦横とも4画素おきに数える
+   */
+  private static func countHistogram(_ pixelBuffer: CVPixelBuffer) -> (bins: [Double], clipped: Double)? {
+    guard CVPixelBufferGetPlaneCount(pixelBuffer) >= 1 else { return nil }
+    CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+    guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return nil }
+    let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+    let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+    let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+    let pixels = base.assumingMemoryBound(to: UInt8.self)
+    let shift = 8 - Int(log2(Double(histogramBins)))
+    var counts = [Int](repeating: 0, count: histogramBins)
+    var clipped = 0
+    var total = 0
+    for y in stride(from: 0, to: height, by: 4) {
+      let row = pixels + y * bytesPerRow
+      for x in stride(from: 0, to: width, by: 4) {
+        let value = Int(row[x])
+        counts[value >> shift] += 1
+        if value >= clipLevel {
+          clipped += 1
+        }
+        total += 1
+      }
+    }
+    guard total > 0 else { return nil }
+    // 届ける量を減らすため、割合を4桁に丸める
+    let bins = counts.map { (Double($0) / Double(total) * 10_000).rounded() / 10_000 }
+    return (bins, Double(clipped) / Double(total))
+  }
+
+  /**
+   source の明るい所（表示の明るさで zebraLevel 以上）に、斜めの縞を image の上に重ねる。
+   source と image は同じ大きさ（写りは大きさを変えない）
+   */
+  private static func zebra(over image: CIImage, from source: CIImage) -> CIImage {
+    let extent = source.extent
+    // Core Image の中の値は明るさに比例するので、画面の明るさ（sRGB）に直してから、明るさを取り出して比べる
+    let display = CIFilter.linearToSRGBToneCurve()
+    display.inputImage = source
+    let luma = CIFilter.colorMatrix()
+    luma.inputImage = display.outputImage
+    let weights = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
+    luma.rVector = weights
+    luma.gVector = weights
+    luma.bVector = weights
+    luma.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+    let threshold = CIFilter.colorThreshold()
+    threshold.inputImage = luma.outputImage
+    threshold.threshold = zebraLevel
+    guard let mask = threshold.outputImage?.cropped(to: extent) else { return image }
+
+    let stripes = CIFilter.stripesGenerator()
+    stripes.color0 = CIColor(red: 0, green: 0, blue: 0, alpha: 0.7)
+    stripes.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 0)
+    // 縞の太さは、映像の短い辺の1%ほど
+    stripes.width = Float(max(4, min(extent.width, extent.height) / 100))
+    guard let pattern = stripes.outputImage?
+      .transformed(by: CGAffineTransform(rotationAngle: .pi / 4))
+      .cropped(to: extent)
+    else { return image }
+
+    let blend = CIFilter.blendWithMask()
+    blend.inputImage = pattern.composited(over: image)
+    blend.backgroundImage = image
+    blend.maskImage = mask
+    return blend.outputImage?.cropped(to: extent) ?? image
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}

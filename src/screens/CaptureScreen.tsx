@@ -13,11 +13,13 @@ import FukamiDepth, {
 } from "../../modules/fukami-depth";
 import { CameraControlPanel } from "../components/CameraControlPanel";
 import { Capsule } from "../components/Capsule";
+import { Histogram } from "../components/Histogram";
 import { ChoiceChips } from "../components/ChoiceChips";
 import { OverlayPanel } from "../components/OverlayPanel";
 import { Shutter } from "../components/Shutter";
 import { ValueChip } from "../components/ValueChip";
 import { autoControls, chipTexts, type CameraControls, type ControlKind } from "../features/exposure";
+import { createHistogramFeed } from "../features/histogram";
 import { lookName, NO_LOOK_ID, viewfinderLut } from "../features/viewfinderLook";
 import { lookPresets } from "../lut";
 import { pickPhoto } from "../features/photo";
@@ -47,7 +49,7 @@ type CameraState =
       depthSize: string | null;
       /** 撮る前に変えられる範囲（docs/capture.md） */
       ranges: CameraControlRanges;
-      /** ファインダーに写りを当てられるか */
+      /** ファインダーに写りを当てられるか。ゼブラとヒストグラムも、これが true のときだけ使える */
       lutSupported: boolean;
     }
   | { status: "error"; message: string };
@@ -90,6 +92,10 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
   // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
   const [lookId, setLookId] = useState<string | null>(initialLookId ?? null);
   const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
+  // 白とびを撮る前に確かめる道具（docs/capture.md）。ヒストグラムは最初から出し、ゼブラは入れたときだけ重ねる
+  const [histogramOn, setHistogramOn] = useState(true);
+  const [zebraOn, setZebraOn] = useState(false);
+  const [histogramFeed] = useState(createHistogramFeed);
   // 触った所に出す輪。固定したときは消さずに残す
   const [focusMark, setFocusMark] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const hasCamera = Platform.OS === "ios";
@@ -193,6 +199,9 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
             whiteBalance={controls.whiteBalance}
             lensPosition={controls.lensPosition}
             viewfinderLut={lut}
+            histogramEnabled={histogramOn}
+            zebraEnabled={zebraOn}
+            onHistogram={({ nativeEvent }) => histogramFeed.push(nativeEvent)}
             onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
@@ -261,9 +270,40 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
                   onPress={() => setOpenControl(openControl === "look" ? null : "look")}
                 />
               ) : null}
+              {camera.lutSupported ? (
+                <ValueChip
+                  label="ヒスト"
+                  value={histogramOn ? "オン" : "オフ"}
+                  auto={false}
+                  selected={histogramOn}
+                  toggle
+                  accessibilityLabel="ヒストグラム"
+                  onPress={() => {
+                    // 切ったら、前の値を残さない（入れ直したときに古い形を出さないため）
+                    if (histogramOn) histogramFeed.push(null);
+                    setHistogramOn(!histogramOn);
+                  }}
+                />
+              ) : null}
+              {camera.lutSupported ? (
+                <ValueChip
+                  label="ゼブラ"
+                  value={zebraOn ? "オン" : "オフ"}
+                  auto={false}
+                  selected={zebraOn}
+                  toggle
+                  accessibilityLabel="ゼブラ"
+                  onPress={() => setZebraOn(!zebraOn)}
+                />
+              ) : null}
             </ScrollView>
           ) : null}
           {locked ? <Capsule>AE/AFロック</Capsule> : null}
+          {camera.status === "ready" && camera.lutSupported && histogramOn ? (
+            <View style={{ alignSelf: "flex-end", marginRight: theme.spacing.m }}>
+              <Histogram feed={histogramFeed} />
+            </View>
+          ) : null}
         </View>
         {camera.status === "ready" && openControl === "look" ? (
           <OverlayPanel

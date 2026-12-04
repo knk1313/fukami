@@ -17,7 +17,8 @@
 | 数値の調整 | `src/components/Slider.tsx`のスライダーを使う。0を中心に動く値は、0から今の値までを塗る | 触りながら写りを見比べるため。mobile-foundationにスライダーがないため |
 | 切り替え | 調整の種類は`PanelTabs`、写りの選択は`ChoiceChips`の丸い札にする | 写真の下の狭い面に、操作をまとめて並べるため |
 | 状態の表示 | 深度が取れるかなど、写真に重ねる短い表示は`Capsule`の丸い札にする | 写真の上でも読めて、写真を隠しすぎないため |
-| 撮る前の設定 | ファインダーの上に`ValueChip`の札（名前と今の値）を並べ、触ると`CameraControlPanel`（写りの札では写りの選択）が`OverlayPanel`の面でファインダーの下側に重なって開く（[capture.md](capture.md)） | ファインダーを隠さずに今の値を見せ、触った値だけを調整するため |
+| 撮る前の設定 | ファインダーの上に`ValueChip`の札（名前と今の値）を並べ、触ると`CameraControlPanel`（写りの札では写りの選択）が`OverlayPanel`の面でファインダーの下側に重なって開く。ヒストグラムとゼブラの札は、触るたびに入れたり切ったりする（[capture.md](capture.md)） | ファインダーを隠さずに今の値を見せ、触った値だけを調整するため |
+| ヒストグラム | `Histogram`の小さなグラフを札の列の下、右端に重ね、触ると大きくする。白とびの割合は危険の文字色で出す | ファインダーをなるべく隠さずに、明るさの分布を見せるため |
 
 `Slider`、`PanelTabs`、`ChoiceChips`、`Shutter`、`Capsule`、`ValueChip`、`CameraControlPanel`、`OverlayPanel`は`src/components/`にあります。ほかのアプリでも要るなら、mobile-foundationへ移します。
 

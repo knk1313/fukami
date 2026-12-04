@@ -10,8 +10,10 @@ export interface ValueChipProps {
   value: string;
   /** 端末に任せている値なら true。値の後ろに「A」を付ける */
   auto: boolean;
-  /** 調整を開いているなら true */
+  /** 調整を開いているなら true。toggle なら、入れているなら true */
   selected: boolean;
+  /** 触るたびに入れたり切ったりする札（ゼブラなど）なら true。読み上げでスイッチとして伝える */
+  toggle?: boolean;
   /** 読み上げで、名前の代わりに伝える言葉（ISO感度、シャッター速度 など） */
   accessibilityLabel: string;
   onPress: () => void;
@@ -21,17 +23,18 @@ export interface ValueChipProps {
  * ファインダーの上に並べる、撮る前の値の札。触ると、その値だけの調整が開く（docs/capture.md）。
  * 見た目の高さは32px、押せる範囲は44px。開いている札は、選択肢の札と同じ面と文字の色で示す
  */
-export function ValueChip({ label, value, auto, selected, accessibilityLabel, onPress }: ValueChipProps) {
+export function ValueChip({ label, value, auto, selected, toggle, accessibilityLabel, onPress }: ValueChipProps) {
   const theme = useStageTheme();
   const chipHeight = theme.spacing.ll;
   const slop = (theme.hitSize - chipHeight) / 2;
   const color = selected ? theme.stage.selectedForeground : theme.colors.foreground;
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={toggle ? "switch" : "button"}
       accessibilityLabel={accessibilityLabel}
-      accessibilityValue={{ text: `${value}${auto ? "、自動" : ""}` }}
-      aria-expanded={selected}
+      accessibilityValue={toggle ? undefined : { text: `${value}${auto ? "、自動" : ""}` }}
+      accessibilityState={toggle ? { checked: selected } : undefined}
+      aria-expanded={toggle ? undefined : selected}
       onPress={onPress}
       hitSlop={{ top: slop, bottom: slop }}
       style={{
