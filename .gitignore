@@ -41,3 +41,6 @@ maestro-output/
 *.key
 *.mobileprovision
 *.pem
+
+# Mac で iPhone 用にビルドしたもの（scripts/ios/release-install.sh）
+/build
