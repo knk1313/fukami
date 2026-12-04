@@ -22,7 +22,7 @@ import { useSettled } from "../features/useSettled";
 import { useThrottled } from "../features/useThrottled";
 import { blurAmountFor, buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type CropKind, type LookEffects, type LookParams } from "../lut";
 import { makeLutImage, makePreviewImage, readDepthAt, renderToJpeg } from "../render/look";
-import { cropRect, depthUnit, type LookUniforms } from "../render/lookShader";
+import { cropRect, depthUnit, effectUniforms, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
 
 const LUT_SIZE = 33;
@@ -138,11 +138,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
     focusDepth,
     focusRange,
     blurAmount: shown.blurAmount,
-    vignette: shown.effects.vignette * lutStrength,
-    clarity: shown.effects.clarity * lutStrength,
-    glow: shown.effects.glow * lutStrength,
-    grain: shown.effects.grain * lutStrength,
-    crop: shown.effects.crop,
+    ...effectUniforms(shown.effects, lutStrength),
   };
 
   // スライダーを動かしている間は、半分の解像度で描いて軽くし、止まって0.15秒したら、細かく描き直す

@@ -20,9 +20,13 @@ export interface LookEffects {
   glow: number;
   /** フィルムの粒子 */
   grain: number;
+  /** 口径食。画面の端ほど、玉ぼけが猫の目の形に欠ける（明るいレンズの開放の特徴） */
+  catsEye: number;
+  /** 微細なコントラスト。すぐ隣の画素との明るさの差を強め、細部をくっきり見せる。ぼけた所にはかけない */
+  microContrast: number;
 }
 
-export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0 };
+export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0 };
 
 /** フィルターの元にしたカメラとレンズ。ぼかしの強さを、実際の数字から決めるのに使う */
 export interface LensSpec {
@@ -69,7 +73,7 @@ export const lookPresets: readonly LookPreset[] = [
     description: "旅行・街スナップ向け。全体のコントラストは低め、暗部を持ち上げ、ハイライトにうっすら光のにじみを足す",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
     params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03, rolloff: 0.5 },
-    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4 },
+    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4, vignette: 0.25, catsEye: 0.4 },
   },
   {
     id: "rangefinder",
@@ -92,6 +96,6 @@ export const lookPresets: readonly LookPreset[] = [
         blue: { hue: -4, sat: 0.05, light: -0.2 },
       },
     },
-    effects: { ...neutralEffects, crop: "3:2", vignette: 0.35, clarity: 0.25 },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.45, clarity: 0.2, catsEye: 0.7, microContrast: 0.5 },
   },
 ];

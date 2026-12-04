@@ -6,14 +6,23 @@ export const CLARITY_GAIN = 1.5;
 export const GLOW_GAIN = 0.9;
 /** 光のにじみを集める半径。soft の「大きくぼかす所の目安」（softFrom）の何倍か */
 export const GLOW_RADIUS_PER_SOFT_FROM = 0.8;
-/** 周辺減光の強さ。vignette が1のとき、四隅をどれだけ暗くするか（割合） */
-export const VIGNETTE_MAX = 0.55;
-/** 周辺減光を始める位置。真ん中（0）から四隅（1）までの距離の割合 */
-export const VIGNETTE_FROM = 0.35;
+/**
+ * 周辺減光の強さ。vignette が1のとき、四隅を何段（光の量の半分を1段）暗くするか。
+ * 明るいレンズの開放の四隅は、およそ1.5〜2段落ちる
+ */
+export const VIGNETTE_STOPS = 1.8;
 /** 粒子の強さ。grain が1のとき、明るさ（0〜1）にどれだけの幅でノイズを足すか */
 export const GRAIN_MAX = 0.2;
 /** 粒子の1粒の大きさ。写真の長い辺に対する割合（4032pxで約2.4px） */
 export const GRAIN_SIZE_RATIO = 0.0006;
+/** 口径食の強さ。catsEye が1のとき、四隅の玉ぼけを、画面の真ん中へ向かう向きにどれだけ縮めるか（割合） */
+export const CATS_EYE_MAX = 0.6;
+/** 微細なコントラストの強さ。microContrast が1のとき、細かい明暗の差を何倍足すか */
+export const MICRO_CONTRAST_GAIN = 1.2;
+/** 微細なコントラストで、足す差の上限（明るさ 0〜1）。強い輪郭に白い縁が出ないようにする */
+export const MICRO_CONTRAST_LIMIT = 0.05;
+/** 微細なコントラストで、まわりの明るさを読む距離（写真の画素） */
+export const MICRO_CONTRAST_RADIUS = 1.5;
 
 /** 玉ぼけにし始める明るさ（sRGB の輝度、0〜1） */
 export const HIGHLIGHT_FROM = 0.8;
@@ -60,6 +69,8 @@ uniform float grainSize;
 uniform float frameCx;
 uniform float frameCy;
 uniform float frameRadius;
+uniform float catsEye;
+uniform float microContrast;
 
 const int SAMPLES = 48;
 // 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光にしてから集める（JS の highlightBoost と同じ）
@@ -69,9 +80,15 @@ const float HIGHLIGHT_GAIN = ${HIGHLIGHT_GAIN.toFixed(4)};
 const float CLARITY_GAIN = ${CLARITY_GAIN.toFixed(4)};
 const float GLOW_GAIN = ${GLOW_GAIN.toFixed(4)};
 const float GLOW_RADIUS_PER_SOFT_FROM = ${GLOW_RADIUS_PER_SOFT_FROM.toFixed(4)};
-const float VIGNETTE_MAX = ${VIGNETTE_MAX.toFixed(4)};
-const float VIGNETTE_FROM = ${VIGNETTE_FROM.toFixed(4)};
+const float VIGNETTE_STOPS = ${VIGNETTE_STOPS.toFixed(4)};
 const float GRAIN_MAX = ${GRAIN_MAX.toFixed(4)};
+// なめらかにつないだ乱数は、格子点の乱数より揺れが小さいので、同じ grain で同じくらいに見えるように強める
+const float GRAIN_NORMALIZE = 1.6;
+const float CATS_EYE_MAX = ${CATS_EYE_MAX.toFixed(4)};
+const float MICRO_CONTRAST_GAIN = ${MICRO_CONTRAST_GAIN.toFixed(4)};
+const float MICRO_CONTRAST_LIMIT = ${MICRO_CONTRAST_LIMIT.toFixed(4)};
+const float MICRO_CONTRAST_RADIUS = ${MICRO_CONTRAST_RADIUS.toFixed(4)};
+const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
 
@@ -127,13 +144,19 @@ float4 bokeh(float2 p, float coc) {
   float softness = smoothstep(softFrom * 0.5, softFrom, coc);
   // 点と点の間隔のおよそ。届くかどうかの境目を、この幅でなだらかにする
   float spacing = max(coc * 0.26, 1.0);
+  // 口径食：画面の端ほど、玉ぼけを真ん中へ向かう向きに縮め、レモンの形（猫の目）にする
+  float2 fromCenter = p - float2(frameCx, frameCy);
+  float edge = clamp(length(fromCenter) / max(frameRadius, 1.0), 0.0, 1.0);
+  float squeeze = catsEye * CATS_EYE_MAX * pow(edge, 1.5);
+  float2 radial = length(fromCenter) > 0.5 ? normalize(fromCenter) : float2(0.0);
   float4 sum = lightAt(p, softness);
   float total = 1.0;
   for (int i = 0; i < SAMPLES; i++) {
     float t = (float(i) + 0.5) / float(SAMPLES);
     float r = sqrt(t) * coc;
     float a = float(i) * GOLDEN_ANGLE;
-    float2 q = p + float2(cos(a), sin(a)) * r;
+    float2 o = float2(cos(a), sin(a)) * r;
+    float2 q = p + o - radial * dot(o, radial) * squeeze;
     float w = clamp((cocAt(depthAt(q)) - r) / spacing + 1.0, 0.0, 1.0);
     sum += lightAt(q, softness) * w;
     total += w;
@@ -156,10 +179,28 @@ float3 glowAt(float2 p) {
   return sum / 8.0 * float3(1.0, 0.93, 0.86);
 }
 
+// 格子点ごとの乱数（-0.5〜0.5）
+float hash(float2 cell) {
+  return fract(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+}
+
+// 格子点の乱数を、なめらかにつないだ乱数（-0.5〜0.5）。四角い粒にならない
+float valueNoise(float2 x) {
+  float2 i = floor(x);
+  float2 f = fract(x);
+  float2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash(i);
+  float b = hash(i + float2(1.0, 0.0));
+  float c = hash(i + float2(0.0, 1.0));
+  float d = hash(i + float2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
 half4 main(float2 p) {
   half4 color = photo.eval(p);
+  float coc = 0.0;
   if (hasDepth > 0.5) {
-    float coc = cocAt(depthAt(p));
+    coc = cocAt(depthAt(p));
     if (coc > 0.5) {
       color = half4(mix(float4(color), bokeh(p, coc), smoothstep(0.5, 1.5, coc)));
     }
@@ -167,31 +208,52 @@ half4 main(float2 p) {
   half a = max(color.a, 0.0001);
   half3 rgb = color.rgb / a;
 
-  // 局所コントラスト：写真と、少しぼかした写真の差（細かい明暗）を強める
+  // ぼけた所には、輪郭を立たせる効果をかけない
+  float sharpZone = 1.0 - smoothstep(0.5, 1.5, coc);
+
+  // 局所コントラスト：写真と、少しぼかした写真の明るさの差を強める。明るさだけに足すので、色の縁は出ない
   if (clarity > 0.0) {
     half4 s = soft.eval(p);
-    half3 base = s.rgb / max(s.a, 0.0001);
-    rgb = clamp(rgb + (rgb - base) * half(clarity * CLARITY_GAIN), 0.0, 1.0);
+    float3 base = float3(s.rgb / max(s.a, 0.0001));
+    float detail = dot(float3(rgb), LUMA) - dot(base, LUMA);
+    rgb = half3(clamp(float3(rgb) + detail * clarity * CLARITY_GAIN * sharpZone, 0.0, 1.0));
+  }
+  // 微細なコントラスト：すぐ隣の画素との明るさの差を、上限を付けて足す。中間の明るさで強く、白と黒では弱い
+  if (microContrast > 0.0 && sharpZone > 0.0) {
+    float r = MICRO_CONTRAST_RADIUS;
+    float around = 0.0;
+    around += dot(float3(photo.eval(p + float2(r, r)).rgb), LUMA);
+    around += dot(float3(photo.eval(p + float2(-r, r)).rgb), LUMA);
+    around += dot(float3(photo.eval(p + float2(r, -r)).rgb), LUMA);
+    around += dot(float3(photo.eval(p + float2(-r, -r)).rgb), LUMA);
+    float y = dot(float3(rgb), LUMA);
+    float detail = clamp((y - around * 0.25) * MICRO_CONTRAST_GAIN, -MICRO_CONTRAST_LIMIT, MICRO_CONTRAST_LIMIT);
+    float mid = 1.0 - abs(y * 2.0 - 1.0);
+    rgb = half3(clamp(float3(rgb) + detail * microContrast * sharpZone * (0.3 + 0.7 * mid), 0.0, 1.0));
   }
   // 光のにじみ：LUTを当てる前の光に足す
   if (glow > 0.0) {
     float3 g = glowAt(p) * glow * GLOW_GAIN;
     rgb = half3(1.0 - (1.0 - float3(rgb)) * (1.0 - clamp(g, 0.0, 1.0)));
   }
+  // 周辺減光：レンズで四隅の光が減るのと同じく、LUTを当てる前の光の量に掛ける。
+  // 暗くする段数は、切り出した後の画面の真ん中からの距離 d に対し log2(1 + d²) で増える（四隅で1）。
+  // 真ん中から少しずつ落ち、平らな所と暗い所の境目ができない
+  if (vignette > 0.0) {
+    float d = distance(p, float2(frameCx, frameCy)) / max(frameRadius, 1.0);
+    float stops = vignette * VIGNETTE_STOPS * log2(1.0 + d * d);
+    // sRGB の値は、光の量のおよそ 1/2.2 乗なので、光で 2^-stops は、値で 2^(-stops/2.2)
+    rgb *= half(exp2(-stops / 2.2));
+  }
 
   half3 graded = mix(rgb, lookup(rgb), half(lutStrength));
 
-  // 周辺減光：切り出した後の画面の真ん中から、四隅に向かって暗くする
-  if (vignette > 0.0) {
-    float d = distance(p, float2(frameCx, frameCy)) / max(frameRadius, 1.0);
-    graded *= half(1.0 - vignette * VIGNETTE_MAX * smoothstep(VIGNETTE_FROM, 1.0, d));
-  }
-  // フィルムの粒子：明るさの真ん中で強く、白と黒では弱く足す
+  // フィルムの粒子：なめらかにつないだ乱数を、大小2つの大きさで重ねる。明るさの真ん中で強く、白と黒では弱く足す
   if (grain > 0.0) {
-    float2 cell = floor(p / max(grainSize, 1.0));
-    float n = fract(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    float luma = dot(float3(graded), float3(0.2126, 0.7152, 0.0722));
-    float amount = grain * GRAIN_MAX * (1.0 - 0.6 * abs(luma * 2.0 - 1.0));
+    float g = grainSize > 1.0 ? grainSize : 1.0;
+    float n = valueNoise(p / g) * 0.67 + valueNoise(p / (g * 0.5) + 17.0) * 0.33;
+    float luma = dot(float3(graded), LUMA);
+    float amount = grain * GRAIN_MAX * GRAIN_NORMALIZE * (1.0 - 0.6 * abs(luma * 2.0 - 1.0));
     graded = clamp(graded + half(n * amount), 0.0, 1.0);
   }
   return half4(graded * color.a, color.a);
@@ -269,8 +331,36 @@ export interface LookUniforms {
   glow: number;
   /** 粒子。0〜1 */
   grain: number;
-  /** 切り出し。仕上がりの画面の真ん中と大きさを決める（周辺減光に使う） */
+  /** 口径食（四隅の玉ぼけを猫の目の形にする）。0〜1 */
+  catsEye: number;
+  /** 微細なコントラスト。0〜1 */
+  microContrast: number;
+  /** 切り出し。仕上がりの画面の真ん中と大きさを決める（周辺減光と口径食に使う） */
   crop: CropKind;
+}
+
+/** フィルターの効果のうち、シェーダーに渡す値。LookEffects と同じ名前の値を持つ */
+export interface EffectValues {
+  crop: CropKind;
+  vignette: number;
+  clarity: number;
+  glow: number;
+  grain: number;
+  catsEye: number;
+  microContrast: number;
+}
+
+/** フィルターの効果を、「フィルターの強さ」で弱めて、シェーダーの値にする。切り出しだけは弱めない */
+export function effectUniforms(effects: EffectValues, strength: number): Pick<LookUniforms, keyof EffectValues> {
+  return {
+    crop: effects.crop,
+    vignette: effects.vignette * strength,
+    clarity: effects.clarity * strength,
+    glow: effects.glow * strength,
+    grain: effects.grain * strength,
+    catsEye: effects.catsEye * strength,
+    microContrast: effects.microContrast * strength,
+  };
 }
 
 /** 写真の中の、切り出す四角（写真の画素） */
@@ -337,6 +427,8 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
     rect.x + rect.width / 2,
     rect.y + rect.height / 2,
     Math.hypot(rect.width, rect.height) / 2,
+    u.catsEye,
+    u.microContrast,
   ];
 }
 
