@@ -14,12 +14,24 @@ import { EditScreen } from "./screens/EditScreen";
  */
 export default function App() {
   const [photo, setPhoto] = useState<LoadedPhoto | null>(null);
+  // 撮る画面で選んだ写り。仕上げる画面の最初の写りにする
+  const [lookId, setLookId] = useState<string | undefined>(undefined);
 
   return (
     <SafeAreaProvider>
       <ThemeProvider mode="dark" accent="blue">
         <StatusBar style="light" />
-        {photo ? <EditScreen photo={photo} onBack={() => setPhoto(null)} /> : <CaptureScreen onPhoto={setPhoto} />}
+        {photo ? (
+          <EditScreen photo={photo} initialLookId={lookId} onBack={() => setPhoto(null)} />
+        ) : (
+          <CaptureScreen
+            initialLookId={lookId}
+            onPhoto={(next, look) => {
+              setLookId(look);
+              setPhoto(next);
+            }}
+          />
+        )}
       </ThemeProvider>
     </SafeAreaProvider>
   );

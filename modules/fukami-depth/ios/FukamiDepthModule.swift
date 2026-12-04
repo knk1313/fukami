@@ -45,6 +45,11 @@ public class FukamiDepthModule: Module {
         view.setLensPosition(value)
       }
 
+      // ファインダーに当てる写り（docs/capture.md）。null なら当てない
+      Prop("viewfinderLut") { (view: FukamiDepthCameraView, value: ViewfinderLut?) in
+        view.setViewfinderLut(value)
+      }
+
       // 触った場所にピントと露出を合わせる。lock なら合わせた後で固定する
       AsyncFunction("focusAtAsync") { (view: FukamiDepthCameraView, x: Double, y: Double, lock: Bool) in
         view.focus(atX: x, y: y, lock: lock)

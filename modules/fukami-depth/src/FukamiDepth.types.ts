@@ -72,6 +72,8 @@ export interface CameraReadyEvent {
   shutterSoundSuppressionSupported: boolean;
   /** 撮る前に変えられる範囲（docs/capture.md） */
   controls: CameraControlRanges;
+  /** ファインダーに写りを当てられるか。映像の出力をつなぐと深度やRAWで撮れなくなる機種などでは false */
+  viewfinderLutSupported: boolean;
 }
 
 export interface CameraErrorEvent {
@@ -92,6 +94,8 @@ export interface DepthCameraViewProps {
   whiteBalance?: number | null;
   /** ピントの位置。0が一番近く、1が一番遠い。null なら端末に任せる */
   lensPosition?: number | null;
+  /** ファインダーに当てる写り（LUT）。null なら当てない（docs/capture.md） */
+  viewfinderLut?: ViewfinderLut | null;
   /** 露出・ホワイトバランス・ピントの今の値。4分の1秒ごとに読み、札に出す細かさで変わったときと、触って合わせたときに届く */
   onCameraStatus?: (event: { nativeEvent: CameraStatusEvent }) => void;
 }
@@ -145,4 +149,13 @@ export interface CameraStatusEvent {
   focusAuto: boolean;
   /** 長押しで、ピントと露出を固定しているか */
   locked: boolean;
+}
+
+/**
+ * ファインダーに当てる写り。size×size×size 個の RGB を0〜1で並べる。
+ * 並びは .cube と同じで、r が一番速く変わる（src/lut の Lut3D.data と同じ）
+ */
+export interface ViewfinderLut {
+  size: number;
+  data: number[];
 }

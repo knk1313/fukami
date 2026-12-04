@@ -39,6 +39,8 @@ const degrees = (v: number) => `${Math.round(v)}`;
 
 export interface EditScreenProps {
   photo: LoadedPhoto;
+  /** 撮る画面で選んだ写り。あれば、それを最初の写りにする */
+  initialLookId?: string;
   onBack: () => void;
 }
 
@@ -46,7 +48,7 @@ export interface EditScreenProps {
  * 写真に深度のぼけと色の変換を当て、保存する画面。
  * 上に戻ると保存、真ん中に写真、下に「写り」「ぼけ」「調整」を切り替える面を置く
  */
-export function EditScreen({ photo, onBack }: EditScreenProps) {
+export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   const theme = useStageTheme();
   const state = useLookImages(photo);
   const [presetId, setPresetId] = useState<string>(lookPresets[1].id);
@@ -134,6 +136,13 @@ export function EditScreen({ photo, onBack }: EditScreenProps) {
     } finally {
       setSaving(false);
     }
+  }
+
+  // 撮る画面で選んだ写りを、最初の1回だけ当てる。描いている途中で当て直すので、選ぶ前の写りは画面に出ない
+  const [initialLookApplied, setInitialLookApplied] = useState(false);
+  if (!initialLookApplied) {
+    setInitialLookApplied(true);
+    if (initialLookId) choosePreset(initialLookId);
   }
 
   const ring = theme.hitSize;

@@ -1,5 +1,5 @@
 import { Banner, Button, EmptyState, Stack, Text } from "@knk1313/mobile-foundation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -13,16 +13,28 @@ import FukamiDepth, {
 } from "../../modules/fukami-depth";
 import { CameraControlPanel } from "../components/CameraControlPanel";
 import { Capsule } from "../components/Capsule";
+import { ChoiceChips } from "../components/ChoiceChips";
+import { OverlayPanel } from "../components/OverlayPanel";
 import { Shutter } from "../components/Shutter";
 import { ValueChip } from "../components/ValueChip";
 import { autoControls, chipTexts, type CameraControls, type ControlKind } from "../features/exposure";
+import { lookName, NO_LOOK_ID, viewfinderLut } from "../features/viewfinderLook";
+import { lookPresets } from "../lut";
 import { pickPhoto } from "../features/photo";
 import { useShutterSound } from "../features/settings";
 import { useStageTheme } from "../theme/stage";
 
 export interface CaptureScreenProps {
-  onPhoto: (photo: LoadedPhoto) => void;
+  /** 前に撮る画面で選んでいた写り。撮り直しても、選んだ写りのままにする */
+  initialLookId?: string;
+  /** lookId は、撮る画面で写りを選んだときだけ渡す。仕上げる画面の最初の写りにする */
+  onPhoto: (photo: LoadedPhoto, lookId?: string) => void;
 }
+
+/** 札を触ると開く面。露出などの値か、写り */
+type OpenPanel = ControlKind | "look";
+
+const LOOK_CHOICES = lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description }));
 
 type CameraState =
   | { status: "starting" }
@@ -35,6 +47,8 @@ type CameraState =
       depthSize: string | null;
       /** 撮る前に変えられる範囲（docs/capture.md） */
       ranges: CameraControlRanges;
+      /** ファインダーに写りを当てられるか */
+      lutSupported: boolean;
     }
   | { status: "error"; message: string };
 
@@ -60,7 +74,7 @@ const RAW_LABELS: Record<RawFormat, string> = {
 };
 
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
-export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
+export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
   const theme = useStageTheme();
   const cameraRef = useRef<DepthCameraViewRef>(null);
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
@@ -72,7 +86,10 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
   const [controls, setControls] = useState<CameraControls>(autoControls);
   const [status, setStatus] = useState<CameraStatusEvent | null>(null);
-  const [openControl, setOpenControl] = useState<ControlKind | null>(null);
+  const [openControl, setOpenControl] = useState<OpenPanel | null>(null);
+  // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
+  const [lookId, setLookId] = useState<string | null>(initialLookId ?? null);
+  const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
   // 触った所に出す輪。固定したときは消さずに残す
   const [focusMark, setFocusMark] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const hasCamera = Platform.OS === "ios";
@@ -103,7 +120,7 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
     setError(null);
     try {
       const photo = await task();
-      if (photo) onPhoto(photo);
+      if (photo) onPhoto(photo, lookId ?? undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -168,12 +185,14 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
                 rawFormat: nativeEvent.rawFormat,
                 depthSize: nativeEvent.depthFormat?.match(/\d+×\d+/)?.[0] ?? null,
                 ranges: nativeEvent.controls,
+                lutSupported: nativeEvent.viewfinderLutSupported,
               });
             }}
             manualExposure={controls.manualExposure}
             exposureBias={controls.exposureBias}
             whiteBalance={controls.whiteBalance}
             lensPosition={controls.lensPosition}
+            viewfinderLut={lut}
             onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
@@ -232,11 +251,38 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
                   onPress={() => setOpenControl(openControl === chip.kind ? null : chip.kind)}
                 />
               ))}
+              {camera.lutSupported ? (
+                <ValueChip
+                  label="写り"
+                  value={lookName(lookId ?? NO_LOOK_ID)}
+                  auto={false}
+                  selected={openControl === "look"}
+                  accessibilityLabel="写り"
+                  onPress={() => setOpenControl(openControl === "look" ? null : "look")}
+                />
+              ) : null}
             </ScrollView>
           ) : null}
           {locked ? <Capsule>AE/AFロック</Capsule> : null}
         </View>
-        {camera.status === "ready" && openControl !== null ? (
+        {camera.status === "ready" && openControl === "look" ? (
+          <OverlayPanel
+            title="写り"
+            onClose={() => setOpenControl(null)}
+            style={[styles.panel, { left: theme.spacing.s, right: theme.spacing.s, bottom: theme.spacing.s }]}
+          >
+            <ChoiceChips
+              choices={LOOK_CHOICES}
+              value={lookId ?? NO_LOOK_ID}
+              onChange={setLookId}
+              accessibilityLabel="ファインダーの写り"
+            />
+            <Text variant="caption" tone="muted">
+              選んだ写りは、撮った後の仕上げる画面でも最初の写りになります。
+            </Text>
+          </OverlayPanel>
+        ) : null}
+        {camera.status === "ready" && openControl !== null && openControl !== "look" ? (
           <CameraControlPanel
             kind={openControl}
             ranges={camera.ranges}

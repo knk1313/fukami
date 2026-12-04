@@ -1,5 +1,5 @@
 import { Button, Text } from "@knk1313/mobile-foundation";
-import { View, type StyleProp, type ViewStyle } from "react-native";
+import type { StyleProp, ViewStyle } from "react-native";
 
 import type { CameraControlRanges, CameraStatusEvent } from "../../modules/fukami-depth";
 import {
@@ -20,8 +20,8 @@ import {
   type CameraControls,
   type ControlKind,
 } from "../features/exposure";
-import { useStageTheme } from "../theme/stage";
 import { ChoiceChips } from "./ChoiceChips";
+import { OverlayPanel } from "./OverlayPanel";
 import { Slider } from "./Slider";
 
 export interface CameraControlPanelProps {
@@ -54,31 +54,10 @@ const MODES = [
  * 自動と手動を切り替え、手動のときはスライダーで値を決める
  */
 export function CameraControlPanel({ kind, ranges, status, controls, onChange, onClose, style }: CameraControlPanelProps) {
-  const theme = useStageTheme();
-  const title = TITLES[kind];
-
   return (
-    <View
-      style={[
-        {
-          gap: theme.spacing.s,
-          padding: theme.spacing.m,
-          borderRadius: theme.frameRadius - theme.spacing.s,
-          backgroundColor: theme.stage.sheet,
-        },
-        style,
-      ]}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.spacing.s }}>
-        <Text variant="subheading" style={{ flex: 1 }}>
-          {title}
-        </Text>
-        <Button variant="ghost" size="sm" onPress={onClose}>
-          閉じる
-        </Button>
-      </View>
+    <OverlayPanel title={TITLES[kind]} onClose={onClose} style={style}>
       <PanelBody kind={kind} ranges={ranges} status={status} controls={controls} onChange={onChange} />
-    </View>
+    </OverlayPanel>
   );
 }
 
