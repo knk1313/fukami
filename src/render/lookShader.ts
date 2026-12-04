@@ -13,8 +13,14 @@ export const GLOW_RADIUS_PER_SOFT_FROM = 0.8;
 export const VIGNETTE_STOPS = 1.8;
 /** 粒子の強さ。grain が1のとき、明るさ（0〜1）にどれだけの幅でノイズを足すか */
 export const GRAIN_MAX = 0.2;
-/** 粒子の1粒の大きさ。写真の長い辺に対する割合（4032pxで約2.4px） */
-export const GRAIN_SIZE_RATIO = 0.0006;
+/**
+ * 粒子の大きい粒（色素雲のかたまり）の大きさ。写真の長い辺に対する割合。細かい粒は、この半分。
+ * 35mm判の長い辺（36mm）で、大きい粒は約18µm、細かい粒は約9µm。カラーネガの色素雲は1〜6µm、
+ * かたまりで10µmほど、見える粒は6〜30µmなので、その中の細かい側にする（4032pxで約2px と 1px）
+ */
+export const GRAIN_SIZE_RATIO = 0.0005;
+/** 粒子がいちばん強く見える明るさ。カラーネガは、中間より少し暗い所で粒子が目立つ */
+export const GRAIN_PEAK = 0.4;
 /** 口径食の強さ。catsEye が1のとき、四隅の玉ぼけを、画面の真ん中へ向かう向きにどれだけ縮めるか（割合） */
 export const CATS_EYE_MAX = 0.6;
 /** 微細なコントラストの強さ。microContrast が1のとき、細かい明暗の差を何倍足すか */
@@ -82,6 +88,7 @@ const float GLOW_GAIN = ${GLOW_GAIN.toFixed(4)};
 const float GLOW_RADIUS_PER_SOFT_FROM = ${GLOW_RADIUS_PER_SOFT_FROM.toFixed(4)};
 const float VIGNETTE_STOPS = ${VIGNETTE_STOPS.toFixed(4)};
 const float GRAIN_MAX = ${GRAIN_MAX.toFixed(4)};
+const float GRAIN_PEAK = ${GRAIN_PEAK.toFixed(4)};
 // なめらかにつないだ乱数は、格子点の乱数より揺れが小さいので、同じ grain で同じくらいに見えるように強める
 const float GRAIN_NORMALIZE = 1.6;
 const float CATS_EYE_MAX = ${CATS_EYE_MAX.toFixed(4)};
@@ -248,12 +255,14 @@ half4 main(float2 p) {
 
   half3 graded = mix(rgb, lookup(rgb), half(lutStrength));
 
-  // フィルムの粒子：なめらかにつないだ乱数を、大小2つの大きさで重ねる。明るさの真ん中で強く、白と黒では弱く足す
+  // フィルムの粒子：なめらかにつないだ乱数を、細かい粒（多め）と大きい粒のかたまりの2つの大きさで重ねる。
+  // 中間より少し暗い所（GRAIN_PEAK）で強く、黒と白に向かって弱く足す
   if (grain > 0.0) {
-    float g = grainSize > 1.0 ? grainSize : 1.0;
-    float n = valueNoise(p / g) * 0.67 + valueNoise(p / (g * 0.5) + 17.0) * 0.33;
+    float g = grainSize > 2.0 ? grainSize : 2.0;
+    float n = valueNoise(p / (g * 0.5)) * 0.6 + valueNoise(p / g + 17.0) * 0.4;
     float luma = dot(float3(graded), LUMA);
-    float amount = grain * GRAIN_MAX * GRAIN_NORMALIZE * (1.0 - 0.6 * abs(luma * 2.0 - 1.0));
+    float fromPeak = luma < GRAIN_PEAK ? (GRAIN_PEAK - luma) / GRAIN_PEAK : (luma - GRAIN_PEAK) / (1.0 - GRAIN_PEAK);
+    float amount = grain * GRAIN_MAX * GRAIN_NORMALIZE * (1.0 - 0.6 * fromPeak);
     graded = clamp(graded + half(n * amount), 0.0, 1.0);
   }
   return half4(graded * color.a, color.a);
