@@ -1,6 +1,6 @@
 import { NativeModule, requireNativeModule } from "expo";
 
-import type { LoadedPhoto } from "./FukamiDepth.types";
+import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "./FukamiDepth.types";
 
 declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
   /** 深度を取れる背面のカメラがあるか（目安）。Android は今は常に false */
@@ -12,6 +12,12 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
    * 普通の写真とRAWのファイルは、終わったら消す
    */
   loadRawPhotoAsync(rawUri: string, processedUri: string): Promise<LoadedPhoto>;
+  /** 写真から深度を推定するモデルの状態（docs/mono-depth.md） */
+  monoDepthModelStatus(): MonoDepthModelStatus;
+  /** 推定のモデル（約50MB）を落とし、端末の中でコンパイルする。iOS だけにある。写真は送らない */
+  downloadMonoDepthModelAsync(): Promise<void>;
+  /** 向きを直した写真（LoadedPhoto の uri）から深度を推定する。iOS だけにあり、モデルが要る */
+  estimateDepthAsync(photoUri: string): Promise<DepthMap>;
 }
 
 export default requireNativeModule<FukamiDepthModule>("FukamiDepth");

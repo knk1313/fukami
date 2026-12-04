@@ -24,8 +24,11 @@ export interface DepthMap {
   quality: "high" | "low";
   /** absolute なら実際の距離に比例し、relative なら前後の順だけが正しい */
   accuracy: "absolute" | "relative";
-  /** 元にした深度。float は撮ったときに浮動小数のまま残したもの、embedded は写真に埋め込まれたもの（8ビットに縮められていることがある） */
-  stored: "float" | "embedded";
+  /**
+   * 元にした深度。float は撮ったときに浮動小数のまま残したもの、embedded は写真に埋め込まれたもの（8ビットに縮められていることがある）、
+   * estimated は写真から推定したもの（docs/mono-depth.md。accuracy はいつも relative）
+   */
+  stored: "float" | "embedded" | "estimated";
   /** 拡大する前の深度の大きさ（端末の向きのまま） */
   sourceWidth: number;
   sourceHeight: number;
@@ -40,6 +43,9 @@ export interface LoadedPhoto {
   /** RAWを現像した写真なら true（docs/raw.md） */
   fromRaw?: boolean;
 }
+
+/** 写真から深度を推定するモデルの状態。ready は落としてある、missing はまだ、unsupported はこの端末では推定できない */
+export type MonoDepthModelStatus = "ready" | "missing" | "unsupported";
 
 export interface CapturedPhoto {
   /** 普通の写真（JPEG）。RAWで撮ったときは、深度を取るためだけに使う */

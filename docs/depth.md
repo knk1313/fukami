@@ -23,7 +23,7 @@ ARKitは使いません。ARKitの深度は256×192と小さく、動いてい�
 | `min`、`max` | 視差の1パーセンタイルと99パーセンタイル |
 | `width`、`height` | 写真と同じ縦横比。長い辺は、写真の長い辺と2048の小さいほう |
 | `accuracy` | `absolute`なら実際の距離に比例する。`relative`なら前後の順だけが正しい |
-| `stored` | `float`は撮ったときに残した浮動小数の深度、`embedded`は写真に埋め込まれた深度 |
+| `stored` | `float`は撮ったときに残した浮動小数の深度、`embedded`は写真に埋め込まれた深度、`estimated`は写真から推定した深度（[mono-depth.md](mono-depth.md)） |
 | `sourceWidth`、`sourceHeight` | 拡大する前の深度の大きさ |
 
 値は視差（近いほど大きい）です。`accuracy`が`absolute`なら単位は1/mで、距離（m）は1 ÷ 視差です。ぼけの大きさは、ピントを合わせた所との視差の差にほぼ比例するので、視差のまま持ちます。読めない値は一番遠い値で埋めてあり、NaNは入りません。

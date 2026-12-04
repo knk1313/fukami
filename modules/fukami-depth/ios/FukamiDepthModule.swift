@@ -20,6 +20,21 @@ public class FukamiDepthModule: Module {
       return try PhotoLoader.loadRaw(rawURL: rawUri, processedURL: processedUri, into: try FukamiFiles.directory())
     }
 
+    // 写真から深度を推定するモデル（docs/mono-depth.md）。ready は落としてある、missing はまだ落としていない
+    Function("monoDepthModelStatus") { () -> String in
+      return MonoDepthModel.isReady() ? "ready" : "missing"
+    }
+
+    // 推定のモデル（約50MB）を一度だけ落とし、端末の中でコンパイルする。落とすのはモデルだけで、写真は送らない
+    AsyncFunction("downloadMonoDepthModelAsync") { () async throws in
+      try await MonoDepthModel.download()
+    }
+
+    // 向きを直した写真（loadPhotoAsync が返した uri）から深度を推定し、LoadedPhoto.depth と同じ形で返す
+    AsyncFunction("estimateDepthAsync") { (photoUri: URL) -> [String: Any] in
+      return try MonoDepthEstimator.estimate(photoURL: photoUri, into: try FukamiFiles.directory())
+    }
+
     View(FukamiDepthCameraView.self) {
       Events("onCameraReady", "onCameraError", "onCameraStatus", "onHistogram")
 

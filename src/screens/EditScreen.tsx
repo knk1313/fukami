@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { type GestureResponderEvent, type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import type { LoadedPhoto } from "../../modules/fukami-depth";
+import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { ChoiceChips } from "../components/ChoiceChips";
 import { PanelTabs } from "../components/PanelTabs";
 import { Slider } from "../components/Slider";
-import { saveJpegToLibrary } from "../features/photo";
+import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
 import { useLookImages } from "../features/useLookImages";
 import { useThrottled } from "../features/useThrottled";
 import { buildLut, lookPresets, lookRanges, lutToTexture, type LookParams } from "../lut";
@@ -50,13 +50,21 @@ export interface EditScreenProps {
  */
 export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   const theme = useStageTheme();
-  const state = useLookImages(photo);
+  // 深度のない写真に、写真から推定した深度（docs/mono-depth.md）。どの写真の深度かを一緒に持つ
+  const [estimated, setEstimated] = useState<{ uri: string; depth: DepthMap } | null>(null);
+  const current = useMemo<LoadedPhoto>(
+    () => (estimated && estimated.uri === photo.uri ? { ...photo, depth: estimated.depth } : photo),
+    [photo, estimated],
+  );
+  const [modelStatus, setModelStatus] = useState<MonoDepthModelStatus>(() => monoDepthModelStatus());
+  const [estimating, setEstimating] = useState<"download" | "estimate" | null>(null);
+  const state = useLookImages(current);
   const [presetId, setPresetId] = useState<string>(lookPresets[1].id);
   const [params, setParams] = useState<LookParams>(lookPresets[1].params);
   const [lutStrength, setLutStrength] = useState(1);
   const [blurAmount, setBlurAmount] = useState(0.8);
   // 触って選んだピント。選ぶまでは、写真の真ん中の深度を使う
-  const [pickedFocus, setFocusDepth] = useState<number | null>(null);
+  const [pickedFocus, setPickedFocus] = useState<number | null>(null);
   const [focusRange, setFocusRange] = useState(0.1);
   const [view, setView] = useState({ width: 0, height: 0 });
   // ピントを合わせた場所に、輪を出す
@@ -97,7 +105,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
     if (x < 0 || y < 0 || x > images.photo.width() || y > images.photo.height()) return;
     const d = readDepthAt(images.depth, images.photo, x, y);
     if (d === null) return;
-    setFocusDepth(depthUnit(d, images.depthScale));
+    setPickedFocus(depthUnit(d, images.depthScale));
     setFocusPoint({ x: e.nativeEvent.locationX, y: e.nativeEvent.locationY });
   }
 
@@ -112,6 +120,28 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   function tweak(update: (p: LookParams) => Partial<LookParams>) {
     setPresetId(CUSTOM_ID);
     setParams((p) => ({ ...p, ...update(p) }));
+  }
+
+  /** 深度のない写真に、推定した深度を付ける。モデルがまだなければ、先に落とす */
+  async function estimateDepth() {
+    setMessage(null);
+    try {
+      if (monoDepthModelStatus() === "missing") {
+        setEstimating("download");
+        await downloadMonoDepthModelAsync();
+        setModelStatus(monoDepthModelStatus());
+      }
+      setEstimating("estimate");
+      const depth = await estimateDepthAsync(photo);
+      setPickedFocus(null);
+      setFocusPoint(null);
+      setEstimated({ uri: photo.uri, depth });
+    } catch (e) {
+      setModelStatus(monoDepthModelStatus());
+      setMessage({ tone: "danger", text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setEstimating(null);
+    }
   }
 
   async function save() {
@@ -238,15 +268,39 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
               <>
                 <Text variant="caption" tone="muted">
                   写真を触ると、そこにピントを合わせます
-                  {photo.depth?.accuracy === "relative" ? "。この写真の深度は、前後の順だけがわかる種類です" : ""}
+                  {current.depth?.stored === "estimated"
+                    ? "。この深度は写真から推定したもので、前後の順だけがわかります"
+                    : current.depth?.accuracy === "relative"
+                      ? "。この写真の深度は、前後の順だけがわかる種類です"
+                      : ""}
                 </Text>
                 <Slider label="ぼけの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setBlurAmount} />
                 <Slider label="ピントの幅" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={setFocusRange} />
               </>
             ) : (
-              <Text variant="small" tone="muted">
-                この写真には深度が入っていないので、ぼけは付けられません
-              </Text>
+              <Stack gap="s">
+                <Text variant="small" tone="muted">
+                  {modelStatus === "unsupported"
+                    ? "この写真には深度が入っていないので、ぼけは付けられません"
+                    : "この写真には深度が入っていません。写真から深度を推定すると、ぼけを付けられます"}
+                </Text>
+                {modelStatus === "missing" ? (
+                  <Text variant="caption" tone="muted">
+                    初めの1回だけ、推定に使うモデル（約50MB）を落とします。写真は端末の外に送りません
+                  </Text>
+                ) : null}
+                {modelStatus !== "unsupported" ? (
+                  <Button
+                    variant="secondary"
+                    onPress={estimateDepth}
+                    disabled={!images || saving}
+                    pending={estimating !== null}
+                    pendingLabel={estimating === "download" ? "モデルを落としています" : "推定中"}
+                  >
+                    {modelStatus === "missing" ? "モデルを落として推定する" : "深度を推定する"}
+                  </Button>
+                ) : null}
+              </Stack>
             )
           ) : null}
 

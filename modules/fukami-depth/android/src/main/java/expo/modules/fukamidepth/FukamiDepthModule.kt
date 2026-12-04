@@ -27,6 +27,11 @@ class FukamiDepthModule : Module() {
       false
     }
 
+    // 写真から深度を推定するのは、まだ iOS だけ（docs/mono-depth.md）
+    Function("monoDepthModelStatus") {
+      "unsupported"
+    }
+
     AsyncFunction("loadPhotoAsync") { uri: String ->
       loadUpright(uri)
     }
