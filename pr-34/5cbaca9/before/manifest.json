@@ -1,0 +1,26 @@
+{
+  "looks": [
+    {
+      "id": "none",
+      "name": "None"
+    },
+    {
+      "id": "leica-m6",
+      "name": "Leica M6"
+    },
+    {
+      "id": "rangefinder",
+      "name": "Rangefinder"
+    },
+    {
+      "id": "rangefinder-mono",
+      "name": "Rangefinder Mono"
+    }
+  ],
+  "photos": [
+    {
+      "id": "lake",
+      "title": "湖と山の風景"
+    }
+  ]
+}
