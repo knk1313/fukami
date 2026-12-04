@@ -21,6 +21,18 @@ describe("lookPresets", () => {
   });
 });
 
+describe("Rangefinder の効果", () => {
+  const rf = lookPresets.find((p) => p.id === "rangefinder")!;
+
+  it("明るいレンズの開放らしく、周辺減光と口径食があり、細部をくっきりさせ、粒子はない", () => {
+    expect(rf.effects.vignette).toBeGreaterThan(0);
+    expect(rf.effects.catsEye).toBeGreaterThan(0);
+    expect(rf.effects.microContrast).toBeGreaterThan(0);
+    expect(rf.effects.grain).toBe(0);
+    expect(rf.effects.crop).toBe("3:2");
+  });
+});
+
 describe("blurAmountFor", () => {
   const [leica] = lookPresets;
 
