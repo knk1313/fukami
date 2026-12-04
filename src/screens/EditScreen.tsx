@@ -8,14 +8,14 @@ import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/
 import { PanelTabs } from "../components/PanelTabs";
 import { Slider } from "../components/Slider";
 import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
-import { type Choice } from "../components/ChoiceChips";
 import { PullDownMenu } from "../components/PullDownMenu";
 import { GlassButton } from "../components/GlassButton";
 import { SettingsGroup } from "../components/SettingsGroup";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { usePreviewGesture } from "../features/usePreviewGesture";
 import { relativeTransform, unzoomPoint } from "../features/zoomMath";
-import { NO_LOOK_ID, NO_LOOK_NAME } from "../features/viewfinderLook";
+import { cameraChoices } from "../features/cameraChoices";
+import { NO_LOOK_ID } from "../features/viewfinderLook";
 import { useLookImages } from "../features/useLookImages";
 import { animateContent } from "../features/motion";
 import { useSettled } from "../features/useSettled";
@@ -314,10 +314,6 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
 
   const ring = theme.hitSize;
   const liveShift = relativeTransform(gesture.live, gesture.committed);
-  const cameras: readonly Choice[] = [
-    { id: NO_LOOK_ID, label: NO_LOOK_NAME },
-    ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
-  ];
 
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
@@ -325,10 +321,16 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
         <GlassButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
         <View style={styles.title}>
-          <PullDownMenu choices={cameras} value={presetId} onChange={(id) => {
+          <PullDownMenu
+            choices={cameraChoices}
+            value={presetId}
+            onChange={(id) => {
               animateContent();
               choosePreset(id);
-            }} fallbackLabel="カスタム" accessibilityLabel="フィルター" />
+            }}
+            fallbackLabel="カスタム"
+            accessibilityLabel="フィルター"
+          />
         </View>
         <GlassButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
       </View>
