@@ -67,11 +67,11 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
         hitSlop={4}
       >
         <GlassSurface style={{ width: BUTTON_WIDTH, height: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 14 }}>
-          <Text variant="small" numberOfLines={1} style={{ width: LABEL_WIDTH, textAlign: "center", fontWeight: theme.fontWeight.medium, color: "#fff" }}>
+          <Text variant="small" numberOfLines={1} style={{ width: LABEL_WIDTH, textAlign: "center", fontWeight: theme.fontWeight.medium, color: theme.glass.foreground }}>
             {current?.label ?? fallbackLabel}
           </Text>
           <Canvas style={{ width: 12, height: 12 }} pointerEvents="none">
-            <Path path="M2 4.5l4 4 4-4" style="stroke" strokeWidth={1.8} strokeCap="round" strokeJoin="round" color="#fff" />
+            <Path path="M2 4.5l4 4 4-4" style="stroke" strokeWidth={1.8} strokeCap="round" strokeJoin="round" color={theme.glass.foreground} />
           </Canvas>
         </GlassSurface>
       </Pressable>
@@ -87,10 +87,10 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
             width: MENU_WIDTH,
             borderRadius: 18,
             overflow: "hidden",
-            backgroundColor: "rgba(44,44,46,0.94)",
+            backgroundColor: theme.float.background,
             borderWidth: 0.5,
-            borderColor: "rgba(255,255,255,0.14)",
-            shadowColor: "#000",
+            borderColor: theme.float.border,
+            shadowColor: theme.float.shadow,
             shadowOpacity: 0.35,
             shadowRadius: 24,
             shadowOffset: { width: 0, height: 12 },
@@ -118,15 +118,15 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
                   alignItems: "center",
                   justifyContent: "space-between",
                   paddingHorizontal: 16,
-                  backgroundColor: pressed ? "rgba(255,255,255,0.12)" : "transparent",
+                  backgroundColor: pressed ? theme.float.pressed : "transparent",
                   borderTopWidth: i === 0 ? 0 : StyleSheet.hairlineWidth,
-                  borderTopColor: "rgba(255,255,255,0.18)",
+                  borderTopColor: theme.float.divider,
                 })}
               >
-                <Text style={{ fontSize: 17, color: "#fff" }}>{choice.label}</Text>
+                <Text style={{ fontSize: 17, color: theme.float.foreground }}>{choice.label}</Text>
                 {selected ? (
                   <Canvas style={{ width: 18, height: 18 }} pointerEvents="none">
-                    <Path path="M3 9.5l4 4L15 4.5" style="stroke" strokeWidth={2} strokeCap="round" strokeJoin="round" color="#fff" />
+                    <Path path="M3 9.5l4 4L15 4.5" style="stroke" strokeWidth={2} strokeCap="round" strokeJoin="round" color={theme.float.foreground} />
                   </Canvas>
                 ) : null}
               </Pressable>

@@ -6,10 +6,11 @@ import FukamiDepth, { type DepthMap, type LoadedPhoto, type MonoDepthModelStatus
 import { parseDepthFloats } from "../render/depthFloat";
 
 /**
- * 写真のライブラリから1枚選ぶ。選ばなかったときは null。
+ * 写真のライブラリから1枚選び、その場所を返す。選ばなかったときは null。
  * iOS では、深度が残るように、変換しない元の形式（HEICなど）で受け取る。
+ * 読み込み（FukamiDepth.loadPhotoAsync）は呼ぶ側で行う。読み込みを待たずに、仕上げる画面を先に開くため
  */
-export async function pickPhoto(): Promise<LoadedPhoto | null> {
+export async function pickPhotoUri(): Promise<string | null> {
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: "images",
     quality: 1,
@@ -17,7 +18,7 @@ export async function pickPhoto(): Promise<LoadedPhoto | null> {
     preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
   });
   if (result.canceled || result.assets.length === 0) return null;
-  return FukamiDepth.loadPhotoAsync(result.assets[0].uri);
+  return result.assets[0].uri;
 }
 
 /**

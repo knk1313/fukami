@@ -80,10 +80,10 @@ function ToastCard({ toast, onHide }: { toast: ToastMessage; onHide: () => void 
           padding: 14,
           // iPhone の通知バナーの形：大きな角丸、暗い半透明の面、細い縁、やわらかい影
           borderRadius: 26,
-          backgroundColor: "rgba(44,44,46,0.92)",
+          backgroundColor: theme.float.background,
           borderWidth: 0.5,
-          borderColor: "rgba(255,255,255,0.14)",
-          shadowColor: "#000",
+          borderColor: theme.float.border,
+          shadowColor: theme.float.shadow,
           shadowOpacity: 0.3,
           shadowRadius: 20,
           shadowOffset: { width: 0, height: 10 },
@@ -102,17 +102,17 @@ function ToastCard({ toast, onHide }: { toast: ToastMessage; onHide: () => void 
               borderRadius: 7,
               backgroundColor: accent,
               borderWidth: 2,
-              borderColor: "rgb(44,44,46)",
+              borderColor: theme.float.solid,
             }}
           />
         </View>
         <View style={styles.fill}>
-          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: "#fff" }}>{toast.title}</Text>
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: theme.fontWeight.semibold, color: theme.float.foreground }}>{toast.title}</Text>
           {toast.detail ? (
-            <Text style={{ fontSize: 15, lineHeight: 20, color: "rgba(255,255,255,0.72)" }}>{toast.detail}</Text>
+            <Text style={{ fontSize: 15, lineHeight: 20, color: theme.float.secondary }}>{toast.detail}</Text>
           ) : null}
         </View>
-        <Text style={{ fontSize: 13, lineHeight: 20, color: "rgba(255,255,255,0.5)" }}>今</Text>
+        <Text style={{ fontSize: 13, lineHeight: 20, color: theme.float.tertiary }}>今</Text>
       </View>
     </Animated.View>
   );
