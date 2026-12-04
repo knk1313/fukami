@@ -5,7 +5,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
   DepthCameraView,
-  type CameraControlRanges,
   type CameraStatusEvent,
   type DepthCameraViewRef,
   type LoadedPhoto,
@@ -16,12 +15,9 @@ import { ChoiceChips } from "../components/ChoiceChips";
 import { GlassButton } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
 import { LibraryButton } from "../components/LibraryButton";
-import { Histogram } from "../components/Histogram";
 import { Shutter } from "../components/Shutter";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { cameraChoices } from "../features/cameraChoices";
-import { autoControls, type CameraControls } from "../features/exposure";
-import { createHistogramFeed } from "../features/histogram";
 import { NO_LOOK_ID, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
@@ -93,9 +89,9 @@ type CameraState =
       status: "ready";
       depthSupported: boolean;
       rawFormat: RawFormat;
-      /** 撮る前に変えられる範囲（docs/capture.md） */
-      ranges: CameraControlRanges;
-      /** ファインダーに写りを当てられるか。ゼブラとヒストグラムも、これが true のときだけ使える */
+      /** 触った場所にピントや露出を合わせられるか */
+      pointOfInterest: boolean;
+      /** ファインダーに写りを当てられるか */
       lutSupported: boolean;
     }
   | { status: "error"; message: string };
@@ -116,17 +112,12 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const sampleToast = useRef(0);
   // RAWで撮れなかったときの、最後に知らせた理由（以後は普通の写真で撮る）。同じ理由を、撮るたびに知らせないため
   const rawSkipped = useRef<string | null>(null);
-  // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
-  const [controls] = useState<CameraControls>(autoControls);
+  // 長押しで、ピントと露出を固定しているか（docs/capture.md）
   const [status, setStatus] = useState<CameraStatusEvent | null>(null);
   // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
   const [lookId, setLookId] = useState<string | null>(initialLookId ?? null);
   const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
-  // 白とびを撮る前に確かめる道具（docs/capture.md）。ヒストグラムは最初から出し、ゼブラは入れたときだけ重ねる
-  const [histogramOn] = useState(false);
-  const [zebraOn] = useState(false);
   const [gridOn, setGridOn] = useState(true);
-  const [histogramFeed] = useState(createHistogramFeed);
   // 触った所に出す輪。固定したときは消さずに残す
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -251,27 +242,15 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               onCameraReady={({ nativeEvent }) => {
                 // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、こちらの記録も戻す
                 rawSkipped.current = null;
-                // 前に開いていたときのヒストグラムを出さない
-                histogramFeed.push(null);
                 setCamera({
                   status: "ready",
                   depthSupported: nativeEvent.depthSupported,
                   rawFormat: nativeEvent.rawFormat,
-                  ranges: nativeEvent.controls,
+                  pointOfInterest: nativeEvent.pointOfInterest,
                   lutSupported: nativeEvent.viewfinderLutSupported,
                 });
               }}
-              manualExposure={controls.manualExposure}
-              exposureBias={controls.exposureBias}
-              whiteBalance={controls.whiteBalance}
-              lensPosition={controls.lensPosition}
               viewfinderLut={lut}
-              histogramEnabled={histogramOn}
-              zebraEnabled={zebraOn}
-              onHistogram={({ nativeEvent }) => {
-                // 切った後に届いた分は使わない（入れ直したときに古い形を出さないため）
-                if (histogramOn) histogramFeed.push(nativeEvent);
-              }}
               onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
               onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
             />
@@ -284,7 +263,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
             </View>
           )}
           {hasCamera && gridOn ? <GridGuide /> : null}
-          {camera.status === "ready" && camera.ranges.pointOfInterest ? (
+          {camera.status === "ready" && camera.pointOfInterest ? (
             <Pressable
               style={StyleSheet.absoluteFill}
               accessibilityRole="button"
@@ -315,11 +294,6 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
           {locked ? <Capsule>AE/AFロック</Capsule> : null}
         </View>
-        {camera.status === "ready" && camera.lutSupported && histogramOn ? (
-          <View style={{ position: "absolute", top: theme.spacing.s, right: theme.spacing.s }}>
-            <Histogram feed={histogramFeed} />
-          </View>
-        ) : null}
       </View>
 
       {/* カメラの選択。最初は iPhone（フィルターなし） */}

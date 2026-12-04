@@ -17,10 +17,8 @@
 | 数値の調整 | `src/components/Slider.tsx`のスライダーを使う。0を中心に動く値は、0から今の値までを塗る | 触りながら写りを見比べるため。mobile-foundationにスライダーがないため |
 | 切り替え | 調整の種類は`PanelTabs`（iOSのセグメントコントロールの形）、フィルターの選択は`ChoiceChips`（カメラの名前の丸い札）にする。スライダーは`SettingsGroup`の丸い面に、名前と値を上、溝を下にして並べる | 写真の下の狭い面に、操作をまとめて並べるため |
 | 状態の表示 | 「AE/AFロック」など、写真に重ねる短い表示は`Capsule`の丸い札にする。RAWや深度の状態は、画面には出さない | 写真の上でも読めて、写真を隠しすぎないため |
-| 撮る前の設定 | ファインダーの上に`ValueChip`の札（名前と今の値）を並べ、触ると`CameraControlPanel`（写りの札では写りの選択）が`OverlayPanel`の面でファインダーの下側に重なって開く。ヒストグラムとゼブラの札は、触るたびに入れたり切ったりする（[capture.md](capture.md)） | ファインダーを隠さずに今の値を見せ、触った値だけを調整するため |
-| ヒストグラム | `Histogram`の小さなグラフを札の列の下、右端に重ね、触ると大きくする。白とびの割合は危険の文字色で出す | ファインダーをなるべく隠さずに、明るさの分布を見せるため |
 
-`Slider`、`GlassButton`、`PanelTabs`、`ChoiceChips`、`Shutter`、`Capsule`、`ValueChip`、`CameraControlPanel`、`OverlayPanel`、`Histogram`は`src/components/`にあります。ほかのアプリでも要るなら、mobile-foundationへ移します。
+`Slider`、`GlassButton`、`PanelTabs`、`ChoiceChips`、`Shutter`、`Capsule`、`LibraryButton`は`src/components/`にあります。ほかのアプリでも要るなら、mobile-foundationへ移します。
 
 ## 仕上げる画面の操作
 

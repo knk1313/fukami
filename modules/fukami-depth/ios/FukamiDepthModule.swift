@@ -36,24 +36,7 @@ public class FukamiDepthModule: Module {
     }
 
     View(FukamiDepthCameraView.self) {
-      Events("onCameraReady", "onCameraError", "onCameraStatus", "onHistogram")
-
-      // 撮る前の露出・ホワイトバランス・ピント（docs/capture.md）。null は端末に任せる
-      Prop("manualExposure") { (view: FukamiDepthCameraView, value: ManualExposure?) in
-        view.setManualExposure(value)
-      }
-
-      Prop("exposureBias") { (view: FukamiDepthCameraView, value: Double) in
-        view.setExposureBias(value)
-      }
-
-      Prop("whiteBalance") { (view: FukamiDepthCameraView, value: Double?) in
-        view.setWhiteBalance(value)
-      }
-
-      Prop("lensPosition") { (view: FukamiDepthCameraView, value: Double?) in
-        view.setLensPosition(value)
-      }
+      Events("onCameraReady", "onCameraError", "onCameraStatus")
 
       // false の間は、カメラを止める（ビューは残す）。撮る画面が、仕上げる画面の裏に隠れている間に使う
       Prop("active") { (view: FukamiDepthCameraView, value: Bool?) in
@@ -63,15 +46,6 @@ public class FukamiDepthModule: Module {
       // ファインダーに当てる写り（docs/capture.md）。null なら当てない
       Prop("viewfinderLut") { (view: FukamiDepthCameraView, value: ViewfinderLut?) in
         view.setViewfinderLut(value)
-      }
-
-      // 白とびを撮る前に確かめるための、ゼブラとヒストグラム（docs/capture.md）
-      Prop("zebraEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
-        view.setZebraEnabled(enabled)
-      }
-
-      Prop("histogramEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
-        view.setHistogramEnabled(enabled)
       }
 
       // 触った場所にピントと露出を合わせる。lock なら合わせた後で固定する
