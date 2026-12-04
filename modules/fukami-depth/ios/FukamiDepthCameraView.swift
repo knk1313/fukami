@@ -17,6 +17,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
   private let photoOutput = AVCapturePhotoOutput()
   private let previewLayer: AVCaptureVideoPreviewLayer
+  /** 写り（LUT）を当てたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
+  private let viewfinder = ViewfinderRenderer()
   // 以下は sessionQueue の上だけで触る
   private var configured = false
   private var depthEnabled = false
@@ -31,6 +33,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var controls = CameraControlState()
   private var statusTimer: DispatchSourceTimer?
   private var lastStatus: [String: Any]?
+  /** ファインダーに写りを当てるための映像を、セッションにつなげたか */
+  private var viewfinderConnected = false
 
   /** 撮るRAWの形式 */
   private struct RawChoice {
@@ -71,6 +75,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     clipsToBounds = true
     previewLayer.videoGravity = .resizeAspect
     layer.addSublayer(previewLayer)
+    addSubview(viewfinder.view)
   }
 
   deinit {
@@ -80,6 +85,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     previewLayer.frame = bounds
+    viewfinder.view.frame = bounds
   }
 
   override func didMoveToWindow() {
@@ -167,6 +173,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
     // 深度とRAWを出せるかは、入力と出力をつないだ後でないとわからない
     configureDepthAndRaw()
+    connectViewfinder()
     if depthEnabled {
       selectLargestDepthFormat(choice.device)
     }
@@ -184,6 +191,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let deviceName = choice.device.localizedName
     let depthFormat = depthEnabled ? Self.describe(choice.device.activeDepthDataFormat) : nil
     let soundSuppressible = canSuppressShutterSound()
+    let viewfinderSupported = viewfinderConnected
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
         Self.setPortrait(connection)
@@ -194,6 +202,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "device": deviceName,
         "shutterSoundSuppressionSupported": soundSuppressible,
         "controls": controlRanges,
+        "viewfinderLutSupported": viewfinderSupported,
       ]
       if let depthFormat {
         event["depthFormat"] = depthFormat
@@ -247,6 +256,43 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     raw = chosen
     depthEnabled = photoOutput.isDepthDataDeliverySupported
     photoOutput.isDepthDataDeliveryEnabled = depthEnabled
+  }
+
+  /**
+   sessionQueue の上、設定の途中で呼ぶ。写りを当てたファインダーのために、映像の出力をつなぐ。
+   つないだことで深度やRAWを出せなくなる機種では、写真を優先して、つながない（ファインダーに写りは当たらない）
+   */
+  private func connectViewfinder() {
+    let output = viewfinder.output
+    guard viewfinder.available, session.canAddOutput(output) else { return }
+    let depthBefore = photoOutput.isDepthDataDeliverySupported
+    let proRawBefore = photoOutput.isAppleProRAWSupported
+    let rawFormatsBefore = photoOutput.availableRawPhotoPixelFormatTypes.count
+    session.addOutput(output)
+    if (depthBefore && !photoOutput.isDepthDataDeliverySupported)
+      || (proRawBefore && !photoOutput.isAppleProRAWSupported)
+      || photoOutput.availableRawPhotoPixelFormatTypes.count < rawFormatsBefore
+    {
+      session.removeOutput(output)
+      // つないだときに AVFoundation が深度や ProRAW を切っていることがあるので、外した後で選び直す
+      configureDepthAndRaw()
+      return
+    }
+    if let connection = output.connection(with: .video) {
+      Self.setPortrait(connection)
+      // 写りを当てないときは、映像を止めて電池を使わない
+      connection.isEnabled = viewfinder.needsFrames
+    }
+    viewfinderConnected = true
+  }
+
+  /** ファインダーに当てる写り（LUT）。nil なら当てない */
+  func setViewfinderLut(_ lut: ViewfinderLut?) {
+    viewfinder.setLut(lut)
+    sessionQueue.async { [weak self] in
+      guard let self, self.viewfinderConnected else { return }
+      self.viewfinder.output.connection(with: .video)?.isEnabled = self.viewfinder.needsFrames
+    }
   }
 
   /**
