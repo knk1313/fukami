@@ -130,7 +130,7 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
         >
           {/* 幅を測るまでは隠す。パネルを切り替えた直後に、つまみが左端（値0）に一瞬出るのを防ぐ */}
           <View pointerEvents="none" style={{ marginHorizontal: inset, height: theme.spacing.s, opacity: width > 0 ? 1 : 0 }}>
-            <View style={{ flex: 1, borderRadius: theme.radius.full, backgroundColor: theme.colors.muted }} />
+            <View style={{ flex: 1, borderRadius: theme.radius.full, backgroundColor: theme.colors["muted-foreground"], opacity: 0.3 }} />
             <View
               style={{
                 position: "absolute",

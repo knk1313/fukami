@@ -88,23 +88,46 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    // 大きさが変わるとき（フィルターの切り出しで、ファインダーの幅が変わるとき）に、
+    // CALayer の暗黙のアニメーションで、片側から広がったり縮んだりしないよう、動きを付けずに合わせる
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     previewLayer.frame = bounds
+    CATransaction.commit()
     viewfinder.view.frame = bounds
   }
+
+  /// 撮る画面が、仕上げる画面の裏に隠れている間は false。ビューを作り直さずに、カメラだけを止め、戻ったらすぐ動かす
+  private var active = true
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil {
-      start()
+      if active { start() }
     } else {
-      sessionQueue.async { [weak self] in
-        guard let self else { return }
-        // 画面に出ていない間は、今の値を読まない
-        self.statusTimer?.cancel()
-        self.statusTimer = nil
-        if self.session.isRunning {
-          self.session.stopRunning()
-        }
+      stopSession()
+    }
+  }
+
+  /// 画面に出ていないとき、または隠れている間に、カメラを止める。ビューも設定も、そのまま残す
+  func setActive(_ value: Bool) {
+    guard value != active else { return }
+    active = value
+    if value {
+      if window != nil { start() }
+    } else {
+      stopSession()
+    }
+  }
+
+  private func stopSession() {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      // 画面に出ていない間は、今の値を読まない
+      self.statusTimer?.cancel()
+      self.statusTimer = nil
+      if self.session.isRunning {
+        self.session.stopRunning()
       }
     }
   }

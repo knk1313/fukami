@@ -9,8 +9,13 @@ import { buildLut, lookPresets } from "../lut";
 /** 何も当てない写りの id。このときは、いつものファインダーをそのまま見せる */
 export const NO_LOOK_ID = "none";
 
-/** ファインダーのLUTの格子の数。仕上げる画面と同じ */
+/** ファインダーのLUTの格子の数。仕上げる画面と同じ（画質を落とさない）。切り替えで待たないよう、先に作って覚えておく（warmViewfinderLuts） */
 const VIEWFINDER_LUT_SIZE = 33;
+
+/** 起動の後で、すべての写りのLUTを先に作っておく。選んだときに、待たずに切り替えるため */
+export function warmViewfinderLuts(): void {
+  for (const p of lookPresets) viewfinderLut(p.id);
+}
 
 const cache = new Map<string, ViewfinderLut>();
 

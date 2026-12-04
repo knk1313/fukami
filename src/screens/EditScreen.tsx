@@ -1,37 +1,41 @@
 import { Button, Spinner, Stack, Text } from "@knk1313/mobile-foundation";
 import { Canvas, Image as SkiaImage, type SkImage } from "@shopify/react-native-skia";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { type LayoutChangeEvent, PixelRatio, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Animated, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { PanelTabs } from "../components/PanelTabs";
 import { Slider } from "../components/Slider";
 import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
-import type { CameraKind } from "../components/CameraIcon";
-import { CameraPicker, type CameraOption } from "../components/CameraPicker";
+import { type Choice } from "../components/ChoiceChips";
+import { PullDownMenu } from "../components/PullDownMenu";
+import { GlassButton } from "../components/GlassButton";
 import { SettingsGroup } from "../components/SettingsGroup";
 import { ToastView, useToast } from "../components/Toast";
 import { usePreviewGesture } from "../features/usePreviewGesture";
 import { relativeTransform, unzoomPoint } from "../features/zoomMath";
-import { lookName, NO_LOOK_ID, NO_LOOK_NAME } from "../features/viewfinderLook";
+import { NO_LOOK_ID, NO_LOOK_NAME } from "../features/viewfinderLook";
 import { useLookImages } from "../features/useLookImages";
+import { animateContent } from "../features/motion";
+import { useSettled } from "../features/useSettled";
 import { useThrottled } from "../features/useThrottled";
-import { blurAmountFor, buildLut, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type LookEffects, type LookParams } from "../lut";
+import { blurAmountFor, buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type CropKind, type LookEffects, type LookParams } from "../lut";
 import { makeLutImage, makePreviewImage, readDepthAt, renderToJpeg } from "../render/look";
-import { depthUnit, type LookUniforms } from "../render/lookShader";
+import { cropRect, depthUnit, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
 
 const LUT_SIZE = 33;
 /** スライダーを動かしている間に、LUTを作り直す間隔の下限（ミリ秒） */
 const LUT_INTERVAL_MS = 100;
 const CUSTOM_ID = "custom";
+/** 面を閉じているときに出す、開くボタンの直径 */
+const OPEN_BUTTON = 52;
 
-type Panel = "look" | "blur" | "adjust";
+type Panel = "blur" | "adjust";
 const panels = [
-  { value: "look", label: "カメラ" },
-  { value: "blur", label: "ぼかし" },
-  { value: "adjust", label: "色と明るさ" },
+  { value: "blur", label: "レンズ" },
+  { value: "adjust", label: "調整" },
 ] as const;
 
 const percent = (v: number) => `${Math.round(v * 100)}`;
@@ -66,7 +70,22 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   const [estimating, setEstimating] = useState<"download" | "estimate" | null>(null);
   const state = useLookImages(current);
   // 調整の面を開いているか。写真を触ると閉じ、右下のボタンでまた開く
-  const [sheetOpen, setSheetOpen] = useState(true);
+  const [sheetOpen, setSheetOpenNow] = useState(true);
+  // 面は消さずに残し、下から滑らせる。0 = 閉じている、1 = 開いている。
+  // 開くときは、少し弾んで落ち着き、閉じるときは、弾まずに、さっと下へ戻る
+  const [sheetProgress] = useState(() => new Animated.Value(1));
+  const { height: windowHeight } = useWindowDimensions();
+  const setSheetOpen = (open: boolean) => {
+    // 写真の領域の大きさの変化を、バネで動かす（面の滑りと同じ時間）
+    setSheetOpenNow(open);
+    Animated.spring(sheetProgress, {
+      toValue: open ? 1 : 0,
+      useNativeDriver: true,
+      damping: open ? 18 : 30,
+      stiffness: open ? 190 : 260,
+      mass: 1,
+    }).start();
+  };
   const [presetId, setPresetId] = useState<string>(lookPresets[0].id);
   const [params, setParams] = useState<LookParams>(lookPresets[0].params);
   // LUTでは表せない効果（切り出し、四隅の暗さ、粒子など）。自分で値を変えても、選んだフィルターのものを使い続ける
@@ -80,7 +99,11 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   const [view, setView] = useState({ width: 0, height: 0 });
   // ピントを合わせた場所に、輪を出す
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
-  const [panel, setPanel] = useState<Panel>("look");
+  const [panel, setPanelNow] = useState<Panel>("blur");
+  const setPanel = (next: Panel) => {
+    animateContent();
+    setPanelNow(next);
+  };
   const gesture = usePreviewGesture({ width: view.width, height: view.height, onTap: (x, y) => onTapPhoto(x, y) });
   const [saving, setSaving] = useState(false);
   const { toast, show, hide } = useToast();
@@ -91,8 +114,14 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
   const focusDepth = pickedFocus ?? (state.status === "ready" ? state.centerDepth : null) ?? 0.5;
 
   // スライダーを動かしている間は、LUTを作り直す回数を抑える（1回ごとに33³の表を作るため）
-  const lutParams = useThrottled(params, LUT_INTERVAL_MS);
-  const lutImage = useMemo(() => makeLutImage(lutToTexture(buildLut(lutParams, LUT_SIZE))), [lutParams]);
+  // LUT・効果・ぼけの強さは、まとめて同じ瞬間に切り替える。別々に変わると、色・粒子・切り出し・ぼけが
+  // 少しずつずれて現れて、ちらついて見えるため
+  const lookBundle = useMemo(() => ({ params, effects, blurAmount }), [params, effects, blurAmount]);
+  const throttled = useThrottled(lookBundle, LUT_INTERVAL_MS);
+  // 重い計算（LUT・プレビューの描画）は、選んだ札やメニューの表示を先に出してから行う。端末が重くても、操作が引っかからない
+  const shown = useDeferredValue(throttled);
+  const lutParams = shown.params;
+  const lutImage = useMemo(() => makeLutImage(lutToTexture(buildLutCached(lutParams, LUT_SIZE))), [lutParams]);
   // 作り直した後は、前のLUTの画像をすぐに手放す
   useEffect(() => () => lutImage.dispose(), [lutImage]);
   // 写真を読み込めなかったことも、お知らせとして出す
@@ -108,28 +137,64 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
     hasDepth,
     focusDepth,
     focusRange,
-    blurAmount,
-    vignette: effects.vignette * lutStrength,
-    clarity: effects.clarity * lutStrength,
-    glow: effects.glow * lutStrength,
-    grain: effects.grain * lutStrength,
-    crop: effects.crop,
+    blurAmount: shown.blurAmount,
+    vignette: shown.effects.vignette * lutStrength,
+    clarity: shown.effects.clarity * lutStrength,
+    glow: shown.effects.glow * lutStrength,
+    grain: shown.effects.grain * lutStrength,
+    crop: shown.effects.crop,
   };
 
+  // スライダーを動かしている間は、半分の解像度で描いて軽くし、止まって0.15秒したら、細かく描き直す
+  const editKey = `${lutStrength}|${focusDepth}|${focusRange}|${blurAmount}|${shown === lookBundle}`;
+  // 面の高さ：上の列を除いた高さを、写真と 1 : 0.8 に分ける（写真の領域は、この分だけ下を空ける）
+  const sheetHeight = Math.round(((windowHeight - insets.top - 44) * 0.8) / 1.8);
+  // 面を閉じたときの写真の拡大率。写真の領域は、開閉で作り直さず（作り直すと、プレビューを描き直して重い）、
+  // 拡大・移動の変形だけで動かす。閉じたときの高さ（Hc）に収まる大きさまで拡大する
+  const openHeight = view.height;
+  const closedHeight = openHeight + sheetHeight - insets.bottom - OPEN_BUTTON - theme.spacing.m;
+  let closedScale = 1;
+  if (images && openHeight > 0 && view.width > 0) {
+    const r = cropRect(images.photo.width(), images.photo.height(), shown.effects.crop);
+    const fitOpen = Math.min(view.width / r.width, openHeight / r.height);
+    const fitClosed = Math.min(view.width / r.width, closedHeight / r.height);
+    closedScale = Math.max(1, fitClosed / fitOpen);
+  }
+  // 閉じる動きが終わってから、拡大した分だけ細かく描き直す（動いている間は、描き直さない）
+  const closedSettled = useSettled(!sheetOpen, 350);
+  const boost = !sheetOpen && closedSettled ? closedScale : 1;
+  const settledKey = useSettled(editKey, 150);
+  const pixelRatio = (settledKey === editKey ? PixelRatio.get() : Math.max(1, PixelRatio.get() / 2)) * boost;
   const preview = useMemo(() => {
     if (!images || view.width === 0 || view.height === 0) return null;
-    return makePreviewImage(images, lutImage, uniforms, view.width, view.height, PixelRatio.get(), gesture.committed);
+    return makePreviewImage(images, lutImage, uniforms, view.width, view.height, pixelRatio, gesture.committed);
     // uniforms は下の値から毎回作るので、中身の値で比べる
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [images, lutImage, view, lutStrength, hasDepth, focusDepth, focusRange, blurAmount, effects, gesture.committed]);
+  }, [images, lutImage, view, lutStrength, hasDepth, focusDepth, focusRange, shown, gesture.committed, pixelRatio]);
 
   // 作り直したら、前のプレビューの画像を手放す。今の画像は、画面に出ているので残す
-  const shownPreview = useRef<SkImage | null>(null);
-  useEffect(() => {
+  // 切り出しが変わるとき（iPhone ↔ Leica）は、前の画像を残して、新しい画像とすり替える。
+  // 写真の大きさが一気に変わって見えないよう、前の画像は拡大・縮小しながら消え、新しい画像は、前の大きさから元の大きさへ落ち着く
+  const shownPreview = useRef<{ image: SkImage; scale: number; crop: CropKind } | null>(null);
+  const [ghost, setGhost] = useState<{ image: SkImage; scale: number } | null>(null);
+  const [swap] = useState(() => new Animated.Value(1));
+  // 描く前に（画面に出る前に）すり替えの用意をする。後だと、新しい画像が一瞬だけ新しい大きさで出て、カクッと見える
+  useLayoutEffect(() => {
     const previous = shownPreview.current;
-    shownPreview.current = preview?.image ?? null;
-    if (previous && previous !== shownPreview.current) previous.dispose();
-  }, [preview]);
+    shownPreview.current = preview ? { image: preview.image, scale: preview.scale, crop: shown.effects.crop } : null;
+    if (!previous || previous.image === preview?.image) return;
+    if (preview && previous.crop !== shown.effects.crop && previous.scale !== preview.scale) {
+      // 前の画像は、消えるまで手放さない
+      setGhost({ image: previous.image, scale: previous.scale });
+      swap.setValue(0);
+      Animated.spring(swap, { toValue: 1, useNativeDriver: true, damping: 20, stiffness: 170, mass: 1 }).start(() => {
+        setGhost(null);
+        previous.image.dispose();
+      });
+    } else {
+      previous.image.dispose();
+    }
+  }, [preview, shown.effects.crop, swap]);
 
   function onLayout(e: LayoutChangeEvent) {
     const { width, height } = e.nativeEvent.layout;
@@ -140,12 +205,8 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
   // 写真を触った場所の深度に、ピントを合わせる
   function onTapPhoto(tapX: number, tapY: number) {
-    // 調整の面が開いているときは、触ると閉じる。ぼかしの面では、ピントを合わせるために触るので、閉じない
-    if (sheetOpen && !(panel === "blur" && hasDepth)) {
-      setSheetOpen(false);
-      return;
-    }
-    if (!images?.depth || !preview) return;
+    // ピントを合わせるのは、「ぼかし」の面のときだけ。ほかの面では、写真を触っても何も起きない
+    if (!(sheetOpen && panel === "blur") || !images?.depth || !preview) return;
     // 拡大している分を戻し、切り出しているときは、写真の中の切り出した四角の位置に直す
     const base = unzoomPoint(gesture.committed, tapX, tapY, view.width, view.height);
     const x = (base.x - preview.offsetX) / preview.scale + preview.rect.x;
@@ -212,7 +273,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
       // 書き出しは元の大きさで描くので、少し時間がかかる。先に「保存中」を描かせてから始める
       await new Promise((resolve) => requestAnimationFrame(resolve));
       // 画面のLUTは間引いて作り直しているので、保存には今の値で作ったLUTを使い、使い終わったら手放す
-      const lut = makeLutImage(lutToTexture(buildLut(params, LUT_SIZE)));
+      const lut = makeLutImage(lutToTexture(buildLutCached(params, LUT_SIZE)));
       let bytes: Uint8Array;
       try {
         bytes = renderToJpeg(images, lut, uniforms);
@@ -238,41 +299,42 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
   const ring = theme.hitSize;
   const liveShift = relativeTransform(gesture.live, gesture.committed);
-  const cameras: readonly CameraOption[] = [
-    { id: NO_LOOK_ID, name: NO_LOOK_NAME, kind: "iphone" },
-    ...lookPresets.map((p) => ({ id: p.id, name: p.name, kind: p.id as CameraKind })),
+  const cameras: readonly Choice[] = [
+    { id: NO_LOOK_ID, label: NO_LOOK_NAME },
+    ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
   ];
-  const lookDescription =
-    presetId === CUSTOM_ID
-      ? "選んだフィルターから値を変えた、自分のフィルターです"
-      : presetId === NO_LOOK_ID
-        ? "iPhone の写りのままです。フィルターを当てません"
-        : lookPresets.find((p) => p.id === presetId)?.description;
 
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
       <ToastView toast={toast} onHide={hide} />
-      <View style={[styles.bar, { paddingHorizontal: theme.spacing.s }]}>
-        <View style={styles.barSide}>
-          <Button variant="ghost" onPress={onBack} disabled={saving}>
-            撮り直す
-          </Button>
+      <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
+        <GlassButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
+        <View style={styles.title}>
+          <PullDownMenu choices={cameras} value={presetId} onChange={(id) => {
+              animateContent();
+              choosePreset(id);
+            }} fallbackLabel="カスタム" accessibilityLabel="フィルター" />
         </View>
-        <Text variant="subheading" numberOfLines={1}>
-          {presetId === CUSTOM_ID ? "自分のフィルター" : lookName(presetId)}
-        </Text>
-        <View style={[styles.barSide, { alignItems: "flex-end" }]}>
-          <Button variant="primary" size="sm" onPress={save} disabled={!images || saving} pending={saving} pendingLabel="保存中">
-            保存
-          </Button>
-        </View>
+        <GlassButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
       </View>
 
-      <View
-        style={[styles.fill, { marginVertical: theme.spacing.m, overflow: "hidden" }]}
+      <Animated.View
+        // 写真の領域は、面を開いたときの大きさのまま、動かさない。閉じるときは、変形だけで、広い所へ移す
+        style={[
+          styles.fill,
+          {
+            marginTop: theme.spacing.m,
+            marginBottom: theme.spacing.m + sheetHeight,
+            overflow: "hidden",
+            transform: [
+              { translateY: sheetProgress.interpolate({ inputRange: [0, 1], outputRange: [(closedHeight - openHeight) / 2, 0] }) },
+              { scale: sheetProgress.interpolate({ inputRange: [0, 1], outputRange: [closedScale, 1] }) },
+            ],
+          },
+        ]}
         onLayout={onLayout}
         accessible
-        accessibilityLabel="写真。2本指で拡大。触ると調整の面を閉じる"
+        accessibilityLabel="写真。2本指かダブルタップで拡大"
         {...gesture.handlers}
       >
         {state.status === "loading" ? (
@@ -280,25 +342,53 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
             <Spinner label="写真を読み込み中" />
           </View>
         ) : null}
-        {preview ? (
-          // 指を動かしている間は、描いた画像を見かけだけ拡大して重ねる。離したら、見えている所を描き直す
-          <View
+        {ghost && preview ? (
+          <Animated.View
             style={[
               StyleSheet.absoluteFill,
               {
-                transform: [
-                  { translateX: liveShift.translateX },
-                  { translateY: liveShift.translateY },
-                  { scale: liveShift.scale },
-                ],
+                opacity: swap.interpolate({ inputRange: [0, 0.7], outputRange: [1, 0], extrapolate: "clamp" }),
+                transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: [1, preview.scale / ghost.scale] }) }],
               },
             ]}
             pointerEvents="none"
           >
             <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
-              <SkiaImage image={preview.image} x={0} y={0} width={view.width} height={view.height} fit="fill" />
+              <SkiaImage image={ghost.image} x={0} y={0} width={view.width} height={view.height} fit="fill" />
             </Canvas>
-          </View>
+          </Animated.View>
+        ) : null}
+        {preview ? (
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              ghost
+                ? {
+                    opacity: swap.interpolate({ inputRange: [0, 0.7], outputRange: [0, 1], extrapolate: "clamp" }),
+                    transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: [ghost.scale / preview.scale, 1] }) }],
+                  }
+                : null,
+            ]}
+            pointerEvents="none"
+          >
+            {/* 指を動かしている間は、描いた画像を見かけだけ拡大して重ねる。離したら、見えている所を描き直す */}
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  transform: [
+                    { translateX: liveShift.translateX },
+                    { translateY: liveShift.translateY },
+                    { scale: liveShift.scale },
+                  ],
+                },
+              ]}
+            >
+              <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+                <SkiaImage image={preview.image} x={0} y={0} width={view.width} height={view.height} fit="fill" />
+              </Canvas>
+            </View>
+          </Animated.View>
         ) : null}
         {focusPoint && hasDepth ? (
           <View
@@ -315,13 +405,15 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
             }}
           />
         ) : null}
-      </View>
+      </Animated.View>
 
-      {sheetOpen ? (
-      <View
+      <Animated.View
+        pointerEvents={sheetOpen ? "auto" : "none"}
         style={[
           styles.sheet,
           {
+            height: sheetHeight,
+            transform: [{ translateY: sheetProgress.interpolate({ inputRange: [0, 1], outputRange: [sheetHeight, 0] }) }],
             backgroundColor: theme.stage.sheet,
             borderTopLeftRadius: theme.frameRadius,
             borderTopRightRadius: theme.frameRadius,
@@ -332,65 +424,38 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
           },
         ]}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="調整を閉じる"
-          onPress={() => setSheetOpen(false)}
-          style={{ height: 24, alignItems: "center", justifyContent: "center" }}
-        >
-          <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: theme.colors["muted-foreground"], opacity: 0.5 }} />
-        </Pressable>
-        <PanelTabs tabs={panels} value={panel} onChange={setPanel} accessibilityLabel="調整の種類" />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: theme.spacing.s, paddingTop: theme.spacing.s }}>
+          <View style={styles.fill}>
+            <PanelTabs tabs={panels} value={panel} onChange={setPanel} accessibilityLabel="調整の種類" />
+          </View>
+          <GlassButton icon="close" size={32} accessibilityLabel="調整を閉じる" onPress={() => setSheetOpen(false)} />
+        </View>
 
         <ScrollView style={styles.fill} contentContainerStyle={{ gap: theme.spacing.m, paddingBottom: theme.spacing.m }}>
-          {panel === "look" ? (
-            <>
-              <CameraPicker
-                options={cameras}
-                value={presetId}
-                onChange={choosePreset}
-                iconWidth={64}
-                accessibilityLabel="カメラ"
-              />
-              {presetId !== NO_LOOK_ID ? (
-                <SettingsGroup>
-                  <Slider label="強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setLutStrength} />
-                </SettingsGroup>
-              ) : null}
-              {lookDescription ? (
-                <Text variant="caption" tone="muted" style={{ marginHorizontal: theme.spacing.m }}>
-                  {lookDescription}
-                </Text>
-              ) : null}
-            </>
-          ) : null}
-
           {panel === "blur" ? (
             hasDepth ? (
               <>
-                <Text variant="caption" tone="muted">
-                  写真を触ると、そこにピントが合い、手前や奥がぼけます。2本指で拡大して、細かい所も見られます
-                  {current.depth?.stored === "estimated"
-                    ? "。この深度は写真から推定したもので、前後の順だけがわかります"
-                    : current.depth?.accuracy === "relative"
-                      ? "。この写真の深度は、前後の順だけがわかる種類です"
-                      : ""}
-                </Text>
                 <SettingsGroup>
+                  {presetId !== NO_LOOK_ID ? (
+                    <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setLutStrength} />
+                  ) : null}
                   <Slider label="ぼかしの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setBlurAmount} />
-                  <Slider label="ピントが合う範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={setFocusRange} />
+                  <Slider label="ピントの範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={setFocusRange} />
                 </SettingsGroup>
               </>
             ) : (
               <Stack gap="s">
+                {presetId !== NO_LOOK_ID ? (
+                  <SettingsGroup>
+                    <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={setLutStrength} />
+                  </SettingsGroup>
+                ) : null}
                 <Text variant="small" tone="muted">
-                  {modelStatus === "unsupported"
-                    ? "この写真には深度が入っていないので、ぼけは付けられません"
-                    : "この写真には深度が入っていません。写真から深度を推定すると、ぼけを付けられます"}
+                  {modelStatus === "unsupported" ? "この写真には、ぼかしを付けられません" : "この写真には深度がありません"}
                 </Text>
                 {modelStatus === "missing" ? (
                   <Text variant="caption" tone="muted">
-                    初めの1回だけ、推定に使うモデル（約50MB）を落とします。写真は端末の外に送りません
+                    初回のみ、モデル（約50MB）を落とします
                   </Text>
                 ) : null}
                 {modelStatus !== "unsupported" ? (
@@ -410,20 +475,17 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
 
           {panel === "adjust" ? (
             <>
-              <Text variant="caption" tone="muted">
-                選んだフィルターから値を変えると、「自分のフィルター」になります
-              </Text>
               <SettingsGroup>
-                <Slider label="明るさ" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} origin={0} unit="段" format={signedFixed} onChange={(v) => tweak(() => ({ exposure: v }))} />
-                <Slider label="色味（青〜黄）" value={params.temperature} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ temperature: v }))} />
-                <Slider label="色かぶり（緑〜赤紫）" value={params.tint} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ tint: v }))} />
-                <Slider label="コントラスト（明暗の差）" value={params.contrast} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ contrast: v }))} />
-                <Slider label="鮮やかさ" value={params.saturation} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ saturation: v }))} />
-                <Slider label="色あせ" value={params.fade} min={0} max={1} step={0.05} unit="%" format={percent} onChange={(v) => tweak(() => ({ fade: v }))} />
+                <Slider label="露出" value={params.exposure} min={lookRanges.exposure[0]} max={lookRanges.exposure[1]} step={0.1} origin={0} unit="段" format={signedFixed} onChange={(v) => tweak(() => ({ exposure: v }))} />
+                <Slider label="暖かみ" value={params.temperature} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ temperature: v }))} />
+                <Slider label="色合い" value={params.tint} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ tint: v }))} />
+                <Slider label="コントラスト" value={params.contrast} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ contrast: v }))} />
+                <Slider label="彩度" value={params.saturation} min={-1} max={1} step={0.05} origin={0} format={signed} onChange={(v) => tweak(() => ({ saturation: v }))} />
+                <Slider label="フェード" value={params.fade} min={0} max={1} step={0.05} unit="%" format={percent} onChange={(v) => tweak(() => ({ fade: v }))} />
               </SettingsGroup>
               <SettingsGroup>
                 <Slider
-                  label="暗い所の色づけ（濃さ）"
+                  label="シャドウの色（濃さ）"
                   value={params.shadows.amount}
                   min={0}
                   max={1}
@@ -433,7 +495,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, amount: v } }))}
                 />
                 <Slider
-                  label="暗い所の色づけ（色合い）"
+                  label="シャドウの色（色相）"
                   value={params.shadows.hue}
                   min={0}
                   max={360}
@@ -443,7 +505,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   onChange={(v) => tweak((p) => ({ shadows: { ...p.shadows, hue: v } }))}
                 />
                 <Slider
-                  label="明るい所の色づけ（濃さ）"
+                  label="ハイライトの色（濃さ）"
                   value={params.highlights.amount}
                   min={0}
                   max={1}
@@ -453,7 +515,7 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
                   onChange={(v) => tweak((p) => ({ highlights: { ...p.highlights, amount: v } }))}
                 />
                 <Slider
-                  label="明るい所の色づけ（色合い）"
+                  label="ハイライトの色（色相）"
                   value={params.highlights.hue}
                   min={0}
                   max={360}
@@ -466,16 +528,21 @@ export function EditScreen({ photo, initialLookId, onBack }: EditScreenProps) {
             </>
           ) : null}
         </ScrollView>
-      </View>
-      ) : (
-        <Button
-          variant="secondary"
-          onPress={() => setSheetOpen(true)}
-          style={{ position: "absolute", alignSelf: "center", bottom: insets.bottom + theme.spacing.m }}
-        >
-          調整する
-        </Button>
-      )}
+      </Animated.View>
+
+      {/* 開くボタン：面が閉じるとき、面と入れ替わるように、ふわっと現れる */}
+      <Animated.View
+        pointerEvents={sheetOpen ? "none" : "auto"}
+        style={{
+          position: "absolute",
+          right: theme.spacing.m,
+          bottom: insets.bottom + theme.spacing.m,
+          opacity: sheetProgress.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: "clamp" }),
+          transform: [{ scale: sheetProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.6] }) }],
+        }}
+      >
+        <GlassButton icon="sliders" size={OPEN_BUTTON} accessibilityLabel="調整を開く" onPress={() => setSheetOpen(true)} />
+      </Animated.View>
     </SafeAreaView>
   );
 }
@@ -484,7 +551,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
   bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  barSide: { flex: 1, justifyContent: "center" },
+  title: { flex: 1, alignItems: "center" },
   // 写真と面の高さの割合。面を切り替えても、写真の大きさを変えない
-  sheet: { flex: 0.8 },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0 },
 });

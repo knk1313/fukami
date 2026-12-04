@@ -96,6 +96,11 @@ export interface DepthCameraViewProps {
   whiteBalance?: number | null;
   /** ピントの位置。0が一番近く、1が一番遠い。null なら端末に任せる */
   lensPosition?: number | null;
+  /**
+   * false の間は、カメラを止める（画面の部品は残す）。省くと true。
+   * 撮る画面を、仕上げる画面の裏に残して、戻ったときにすぐ動かすために使う
+   */
+  active?: boolean;
   /** ファインダーに当てる写り（LUT）。null なら当てない（docs/capture.md） */
   viewfinderLut?: ViewfinderLut | null;
   /** 白とびしそうな所に、斜めの縞（ゼブラ）を重ねるか（docs/capture.md） */

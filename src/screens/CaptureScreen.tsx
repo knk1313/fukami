@@ -1,7 +1,6 @@
 import { EmptyState, Text } from "@knk1313/mobile-foundation";
-import { Canvas, Group, Path, RoundedRect } from "@shopify/react-native-skia";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Animated, Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
@@ -12,21 +11,23 @@ import FukamiDepth, {
   type LoadedPhoto,
   type RawFormat,
 } from "../../modules/fukami-depth";
-import type { CameraKind } from "../components/CameraIcon";
-import { CameraPicker, type CameraOption } from "../components/CameraPicker";
 import { Capsule } from "../components/Capsule";
+import { ChoiceChips, type Choice } from "../components/ChoiceChips";
+import { GlassButton } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
 import { Histogram } from "../components/Histogram";
 import { Shutter } from "../components/Shutter";
-import { ToastView, useToast } from "../components/Toast";
+import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { autoControls, type CameraControls } from "../features/exposure";
 import { createHistogramFeed } from "../features/histogram";
-import { lookName, NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut } from "../features/viewfinderLook";
+import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhoto } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
 
 export interface CaptureScreenProps {
+  /** false の間は、仕上げる画面の裏に隠れている。カメラを止め、戻ったら（true になったら）すぐ動かす */
+  active: boolean;
   /** 前に撮る画面で選んでいた写り。撮り直しても、選んだ写りのままにする */
   initialLookId?: string;
   /** lookId は、撮る画面で写りを選んだときだけ渡す。仕上げる画面の最初の写りにする */
@@ -37,18 +38,46 @@ export interface CaptureScreenProps {
  * ファインダーの範囲。選んだフィルターが切り出す比（長い辺 ÷ 短い辺）なら、その縦長の四角を、箱の中に収まる最大の大きさで真ん中に置く。
  * 余った所は黒帯になる。切り出さないときは、箱いっぱい。向きは、アプリが縦向きだけなので、縦長で決める
  */
-function viewfinderFrame(box: { width: number; height: number }, lookId: string | null) {
+function viewfinderRect(box: { width: number; height: number }, lookId: string | null) {
   const ratio = cropRatio(lookPresets.find((p) => p.id === lookId)?.effects.crop ?? null);
-  if (ratio === null || box.width === 0 || box.height === 0) return StyleSheet.absoluteFill;
+  if (ratio === null) return { left: 0, top: 0, width: box.width, height: box.height };
   const height = Math.min(box.height, box.width * ratio);
   const width = height / ratio;
-  return { position: "absolute", left: (box.width - width) / 2, top: (box.height - height) / 2, width, height } as const;
+  return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
+}
+
+/** ファインダーの枠を、切り出しが変わるとき、バネで滑らかに広げ縮めする。最初の1回は、動かさずに合わせる */
+function useAnimatedRect(target: { left: number; top: number; width: number; height: number }) {
+  const [values] = useState(() => ({
+    left: new Animated.Value(0),
+    top: new Animated.Value(0),
+    width: new Animated.Value(0),
+    height: new Animated.Value(0),
+  }));
+  const placed = useRef(false);
+  const { left, top, width, height } = target;
+  useEffect(() => {
+    if (width === 0 || height === 0) return;
+    const next = { left, top, width, height };
+    if (!placed.current) {
+      placed.current = true;
+      for (const key of Object.keys(next) as (keyof typeof next)[]) values[key].setValue(next[key]);
+      return;
+    }
+    // 4つの値を同じバネで動かし、左右に広がるときも、中心を保ったまま滑らかに変わる。大きさが変わる間は、重ねる絵も追う
+    const animations = (Object.keys(next) as (keyof typeof next)[]).map((key) =>
+      Animated.spring(values[key], { toValue: next[key], useNativeDriver: false, damping: 26, stiffness: 260, mass: 1 }),
+    );
+    Animated.parallel(animations).start();
+    return () => animations.forEach((a) => a.stop());
+  }, [left, top, width, height, values]);
+  return { position: "absolute" as const, ...values };
 }
 
 /** 撮る画面で選べるカメラ。先頭の iPhone は、フィルターを当てない */
-const CAMERAS: readonly CameraOption[] = [
-  { id: NO_LOOK_ID, name: NO_LOOK_NAME, kind: "iphone" },
-  ...lookPresets.map((p) => ({ id: p.id, name: p.name, kind: p.id as CameraKind })),
+const CAMERAS: readonly Choice[] = [
+  { id: NO_LOOK_ID, label: NO_LOOK_NAME },
+  ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
 ];
 
 type CameraState =
@@ -70,19 +99,14 @@ const FOCUS_RING_MS = 1500;
 /** この長さ（ミリ秒）押し続けると、ピントと露出を固定する */
 const LOCK_PRESS_MS = 500;
 
-const RAW_LABELS: Record<RawFormat, string> = {
-  proraw: "ProRAW",
-  bayer: "RAW",
-  none: "RAWなし",
-};
-
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
-export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
+export function CaptureScreen({ active, initialLookId, onPhoto }: CaptureScreenProps) {
   const theme = useStageTheme();
   const cameraRef = useRef<DepthCameraViewRef>(null);
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
   const { toast, show, hide } = useToast();
+  const sampleToast = useRef(0);
   // RAWで撮れなかったときの理由（以後は普通の写真で撮る）。撮れたときは null
   const [rawSkipped, setRawSkipped] = useState<string | null>(null);
   // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
@@ -106,12 +130,19 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
   const [latestUri, setLatestUri] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
+    // 隠れている間は読まない。仕上げる画面から戻ったときに、保存した写真を含めて読み直す
+    if (!active) return;
     latestPhotoUriAsync().then((uri) => {
       if (alive) setLatestUri(uri);
     });
     return () => {
       alive = false;
     };
+  }, [active]);
+  // すべてのフィルターのLUTを、画面が落ち着いてから先に作っておく（選んだときに待たない）
+  useEffect(() => {
+    const timer = setTimeout(warmViewfinderLuts, 800);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -177,48 +208,23 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
     }
   }, [rawSkipped, show]);
   const lookKey = lookId ?? NO_LOOK_ID;
-  const frame = viewfinderFrame(box, lookId);
-  const rawLabel =
-    camera.status === "ready" && rawSkipped === null && camera.rawFormat !== "none" ? RAW_LABELS[camera.rawFormat] : null;
-  const depthOn = camera.status === "ready" && camera.depthSupported;
+  const frame = useAnimatedRect(viewfinderRect(box, lookId));
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      {/* 上の列：グリッドの切り替えと、RAW・深度の状態 */}
-      <View style={[styles.bar, { paddingHorizontal: theme.spacing.s }]}>
+      {/* 上の列：グリッドの切り替え（アイコン） */}
+      <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
         {hasCamera ? (
-          <Pressable
-            accessibilityRole="switch"
+          <GlassButton
+            icon="grid"
+            size={32}
+            selected={gridOn}
             accessibilityLabel="グリッド"
-            aria-checked={gridOn}
             onPress={() => setGridOn(!gridOn)}
-            style={styles.barSide}
-          >
-            <View
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: theme.radius.full,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: gridOn ? theme.stage.selected : theme.colors.muted,
-              }}
-            >
-              <GridIcon color={gridOn ? theme.stage.selectedForeground : theme.stage.selected} />
-            </View>
-          </Pressable>
-        ) : (
-          <View style={styles.barSide} />
-        )}
-        <View style={{ flexDirection: "row", gap: theme.spacing.s, alignItems: "center" }}>
-          {hasCamera && camera.status === "ready" ? (
-            <>
-              <StatusBadge label={rawLabel ?? "RAW"} off={rawLabel === null} />
-              <StatusBadge label="深度" off={!depthOn} />
-            </>
-          ) : null}
-        </View>
-        <View style={styles.barSide} />
+            // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
+            onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
+          />
+        ) : null}
       </View>
 
       {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする */}
@@ -226,11 +232,12 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
         style={{ width: "100%", height: (windowWidth * 4) / 3, flexShrink: 1, overflow: "hidden" }}
         onLayout={(e) => setBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       >
-        <View style={frame}>
+        <Animated.View style={frame}>
           {hasCamera ? (
             <DepthCameraView
               ref={cameraRef}
               style={StyleSheet.absoluteFill}
+              active={active}
               onCameraReady={({ nativeEvent }) => {
                 // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
                 setRawSkipped(null);
@@ -294,10 +301,9 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
               ]}
             />
           ) : null}
-        </View>
+        </Animated.View>
         <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
           {locked ? <Capsule>AE/AFロック</Capsule> : null}
-          {lookKey !== NO_LOOK_ID ? <Capsule>{lookName(lookKey)}</Capsule> : null}
         </View>
         {camera.status === "ready" && camera.lutSupported && histogramOn ? (
           <View style={{ position: "absolute", top: theme.spacing.s, right: theme.spacing.s }}>
@@ -306,17 +312,10 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
         ) : null}
       </View>
 
-      {/* カメラの選択。横にスクロールして、真ん中に止まったものを選ぶ。最初は iPhone（フィルターなし） */}
+      {/* カメラの選択。最初は iPhone（フィルターなし） */}
       {hasCamera ? (
-        <View style={{ marginTop: theme.spacing.m }}>
-          <CameraPicker
-            options={CAMERAS}
-            value={lookKey}
-            onChange={setLookId}
-            iconWidth={76}
-            scroll
-            accessibilityLabel="カメラ"
-          />
+        <View style={{ marginTop: theme.spacing.s, paddingHorizontal: theme.spacing.m }}>
+          <ChoiceChips choices={CAMERAS} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
         </View>
       ) : null}
 
@@ -361,50 +360,17 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
   );
 }
 
-/** RAW と深度の状態を、上の列に出す小さな札。使えないものは、打ち消し線で示す */
-function StatusBadge({ label, off }: { label: string; off: boolean }) {
-  const theme = useStageTheme();
-  return (
-    <View
-      accessible
-      accessibilityLabel={`${label}${off ? "なし" : "あり"}`}
-      style={{
-        paddingHorizontal: theme.spacing.s,
-        paddingVertical: 3,
-        borderRadius: theme.radius.md,
-        backgroundColor: off ? "transparent" : theme.colors.muted,
-        borderWidth: off ? 1.5 : 0,
-        borderColor: theme.colors.border,
-      }}
-    >
-      <Text
-        variant="caption"
-        tone={off ? "muted" : "default"}
-        style={{ fontWeight: theme.fontWeight.medium, textDecorationLine: off ? "line-through" : "none" }}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-}
-
-/** グリッドの絵（外枠と、縦横2本ずつの線）。Skia で描く */
-function GridIcon({ color }: { color: string }) {
-  return (
-    <Canvas style={{ width: 17, height: 17 }} pointerEvents="none">
-      <Group transform={[{ scale: 17 / 22 }]}>
-        <RoundedRect x={2.5} y={2.5} width={17} height={17} r={3} style="stroke" strokeWidth={1.8} color={color} />
-        <Path path="M8.2 2.5v17M13.8 2.5v17M2.5 8.2h17M2.5 13.8h17" style="stroke" strokeWidth={1.8} color={color} />
-      </Group>
-    </Canvas>
-  );
-}
+/** 開発中の確認用。長押しで順に出す */
+const SAMPLE_TOASTS: readonly ToastMessage[] = [
+  { tone: "success", title: "写真に保存しました" },
+  { tone: "info", title: "RAWでは撮れませんでした", detail: "深度つきの写真として保存します" },
+  { tone: "danger", title: "保存できませんでした", detail: "写真への書き込みが許可されていません" },
+];
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
   bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  barSide: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },
   ring: { position: "absolute", borderWidth: 1.5 },
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る

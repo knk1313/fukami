@@ -1,15 +1,19 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GestureResponderEvent } from "react-native";
 
 import { clampZoom, noZoom, pinchZoom, type Zoom } from "./zoomMath";
 
 /** 触って離しただけとみなす、指の動きの幅（px） */
 const TAP_SLOP = 10;
+/** 続けて2回触ったとみなす間隔（ミリ秒）。1回目の処理は、この間待ってから行う */
+const DOUBLE_TAP_MS = 250;
+/** ダブルタップで拡大する倍率 */
+const DOUBLE_TAP_ZOOM = 2.5;
 
 interface Options {
   width: number;
   height: number;
-  /** 触って離しただけのとき。画面の左上からの位置 */
+  /** 1回だけ触って離したとき。画面の左上からの位置。ダブルタップと分けるため、少し遅れて呼ぶ */
   onTap: (x: number, y: number) => void;
 }
 
@@ -39,6 +43,11 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
   const base = useRef<{ zoom: Zoom; touches: Touch[] }>({ zoom: noZoom, touches: [] });
   const moved = useRef(0);
   const multi = useRef(false);
+  // 1回目の触りを待っている間の、時計と位置
+  const pendingTap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  useEffect(() => () => {
+    if (pendingTap.current) clearTimeout(pendingTap.current.timer);
+  }, []);
 
   function setBoth(z: Zoom) {
     liveRef.current = z;
@@ -48,6 +57,16 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
 
   function reset() {
     setBoth(noZoom);
+  }
+
+  /** ダブルタップ：拡大していれば元に戻し、していなければ、触った所を中心に拡大する */
+  function toggleZoom(x: number, y: number) {
+    if (liveRef.current.k > 1) {
+      setBoth(noZoom);
+      return;
+    }
+    const p = { x, y };
+    setBoth(pinchZoom(noZoom, DOUBLE_TAP_ZOOM, p, p, width, height));
   }
 
   function rebase(touches: Touch[]) {
@@ -91,7 +110,21 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
     },
     onResponderRelease: (e: GestureResponderEvent) => {
       if (!multi.current && moved.current <= TAP_SLOP) {
-        onTap(e.nativeEvent.locationX, e.nativeEvent.locationY);
+        const x = e.nativeEvent.locationX;
+        const y = e.nativeEvent.locationY;
+        const pending = pendingTap.current;
+        if (pending) {
+          // 続けて2回目：ダブルタップ
+          clearTimeout(pending.timer);
+          pendingTap.current = null;
+          toggleZoom(x, y);
+          return;
+        }
+        const timer = setTimeout(() => {
+          pendingTap.current = null;
+          onTap(x, y);
+        }, DOUBLE_TAP_MS);
+        pendingTap.current = { timer, x, y };
         return;
       }
       // 離したときに、描き直す
