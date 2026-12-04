@@ -30,6 +30,20 @@ export const MICRO_CONTRAST_LIMIT = 0.05;
 /** 微細なコントラストで、まわりの明るさを読む距離（写真の画素） */
 export const MICRO_CONTRAST_RADIUS = 1.5;
 
+/**
+ * 玉ぼけの明るさのむら（球面収差）。bokehRim が1のとき、ピントより奥のぼけの縁を、真ん中の何倍まで明るくするか（足す分）。
+ * 縁が明るいのは、球面収差を補正しすぎたレンズ（Meyer-Optik Trioplan などの「バブルボケ」）の奥のぼけ
+ */
+export const BOKEH_RIM_GAIN = 1.0;
+/**
+ * bokehRim が -1 のとき、ピントより奥のぼけの縁を、真ん中に比べてどれだけ暗くするか（引く分）。
+ * 縁がやわらかく真ん中が明るいのは、球面収差の補正が足りないレンズ（Zeiss Sonnar 50mm f/1.5 など）の奥のぼけ。
+ * どちらのレンズも、ピントより手前のぼけは、奥と逆の明るさのむらになる
+ */
+export const BOKEH_CENTER_FALLOFF = 0.8;
+/** 縁を明るくし始める位置（ぼけの半径に対する割合） */
+export const BOKEH_RIM_FROM = 0.7;
+
 /** 玉ぼけにし始める明るさ（sRGB の輝度、0〜1） */
 export const HIGHLIGHT_FROM = 0.8;
 /** 真っ白な所の光を、ぼかす前に何倍足すか。0 なら玉ぼけにしない */
@@ -77,6 +91,7 @@ uniform float frameCy;
 uniform float frameRadius;
 uniform float catsEye;
 uniform float microContrast;
+uniform float bokehRim;
 
 const int SAMPLES = 48;
 // 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光にしてから集める（JS の highlightBoost と同じ）
@@ -95,6 +110,9 @@ const float CATS_EYE_MAX = ${CATS_EYE_MAX.toFixed(4)};
 const float MICRO_CONTRAST_GAIN = ${MICRO_CONTRAST_GAIN.toFixed(4)};
 const float MICRO_CONTRAST_LIMIT = ${MICRO_CONTRAST_LIMIT.toFixed(4)};
 const float MICRO_CONTRAST_RADIUS = ${MICRO_CONTRAST_RADIUS.toFixed(4)};
+const float BOKEH_RIM_GAIN = ${BOKEH_RIM_GAIN.toFixed(4)};
+const float BOKEH_CENTER_FALLOFF = ${BOKEH_CENTER_FALLOFF.toFixed(4)};
+const float BOKEH_RIM_FROM = ${BOKEH_RIM_FROM.toFixed(4)};
 const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
@@ -147,6 +165,14 @@ float4 toColor(float4 light) {
   return float4(rgb * light.a, light.a);
 }
 
+// 玉ぼけの中の明るさのむら（JS の bokehWeight と同じ）。rho はぼけの中心からの距離（半径に対する割合）。
+// rim は、正で縁が明るく、負で縁がやわらか。ピントより手前（behind が0）では、むらが逆になる
+float bokehWeight(float rho, float rim, float behind) {
+  float s = behind > 0.5 ? rim : -rim;
+  if (s > 0.0) return 1.0 + s * BOKEH_RIM_GAIN * smoothstep(BOKEH_RIM_FROM, 1.0, rho);
+  return 1.0 + s * BOKEH_CENTER_FALLOFF * rho * rho;
+}
+
 float4 bokeh(float2 p, float coc) {
   float softness = smoothstep(softFrom * 0.5, softFrom, coc);
   // 点と点の間隔のおよそ。届くかどうかの境目を、この幅でなだらかにする
@@ -164,7 +190,11 @@ float4 bokeh(float2 p, float coc) {
     float a = float(i) * GOLDEN_ANGLE;
     float2 o = float2(cos(a), sin(a)) * r;
     float2 q = p + o - radial * dot(o, radial) * squeeze;
-    float w = clamp((cocAt(depthAt(q)) - r) / spacing + 1.0, 0.0, 1.0);
+    float dq = depthAt(q);
+    float cq = cocAt(dq);
+    float w = clamp((cq - r) / spacing + 1.0, 0.0, 1.0);
+    // その点のぼけの円板の、どの辺りが自分に重なるかで、明るさのむらを付ける
+    if (bokehRim != 0.0) w *= bokehWeight(clamp(r / max(cq, 1.0), 0.0, 1.0), bokehRim, dq < focusDepth ? 1.0 : 0.0);
     sum += lightAt(q, softness) * w;
     total += w;
   }
@@ -344,6 +374,8 @@ export interface LookUniforms {
   catsEye: number;
   /** 微細なコントラスト。0〜1 */
   microContrast: number;
+  /** 玉ぼけの明るさのむら。-1（奥のぼけの縁がやわらか）〜1（奥のぼけの縁が明るい）。0 でむらのない円 */
+  bokehRim: number;
   /** 切り出し。仕上がりの画面の真ん中と大きさを決める（周辺減光と口径食に使う） */
   crop: CropKind;
 }
@@ -357,6 +389,7 @@ export interface EffectValues {
   grain: number;
   catsEye: number;
   microContrast: number;
+  bokehRim: number;
 }
 
 /** フィルターの効果を、「フィルターの強さ」で弱めて、シェーダーの値にする。切り出しだけは弱めない */
@@ -369,6 +402,7 @@ export function effectUniforms(effects: EffectValues, strength: number): Pick<Lo
     grain: effects.grain * strength,
     catsEye: effects.catsEye * strength,
     microContrast: effects.microContrast * strength,
+    bokehRim: effects.bokehRim * strength,
   };
 }
 
@@ -438,6 +472,7 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
     Math.hypot(rect.width, rect.height) / 2,
     u.catsEye,
     u.microContrast,
+    u.bokehRim,
   ];
 }
 
@@ -464,4 +499,14 @@ export function highlightBoost(rgb: [number, number, number]): [number, number, 
   const t = Math.min(Math.max((luma - HIGHLIGHT_FROM) / (1 - HIGHLIGHT_FROM), 0), 1);
   const gain = 1 + HIGHLIGHT_GAIN * t * t * (3 - 2 * t);
   return [r, g, b].map((v) => Math.pow(v, 2.2) * gain) as [number, number, number];
+}
+
+/** シェーダーの bokehWeight と同じ計算。behind は、その点がピントより奥か */
+export function bokehWeight(rho: number, rim: number, behind: boolean): number {
+  const s = behind ? rim : -rim;
+  if (s > 0) {
+    const t = Math.min(1, Math.max(0, (rho - BOKEH_RIM_FROM) / (1 - BOKEH_RIM_FROM)));
+    return 1 + s * BOKEH_RIM_GAIN * t * t * (3 - 2 * t);
+  }
+  return 1 + s * BOKEH_CENTER_FALLOFF * rho * rho;
 }

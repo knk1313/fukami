@@ -24,9 +24,15 @@ export interface LookEffects {
   catsEye: number;
   /** 微細なコントラスト。すぐ隣の画素との明るさの差を強め、細部をくっきり見せる。ぼけた所にはかけない */
   microContrast: number;
+  /**
+   * 玉ぼけの明るさのむら（レンズの球面収差）。-1〜1、0 でむらのない円。
+   * 負は、補正が足りないレンズ（Sonnar 型）：奥のぼけは真ん中が明るく縁がやわらか、手前のぼけは縁が明るい。
+   * 正は、補正しすぎたレンズ（バブルボケ）：奥のぼけの縁が明るく、手前のぼけはやわらか
+   */
+  bokehRim: number;
 }
 
-export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0 };
+export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0, bokehRim: 0 };
 
 /** フィルターの元にしたカメラとレンズ。ぼかしの強さを、実際の数字から決めるのに使う */
 export interface LensSpec {
@@ -88,7 +94,7 @@ export const lookPresets: readonly LookPreset[] = [
       },
     },
     // Portra はハレーション防止層があるので、光のにじみは弱くする
-    effects: { ...neutralEffects, glow: 0.15, grain: 0.35, vignette: 0.25, catsEye: 0.4 },
+    effects: { ...neutralEffects, glow: 0.15, grain: 0.35, vignette: 0.25, catsEye: 0.4, bokehRim: -0.5 },
   },
   {
     id: "rangefinder",
@@ -111,7 +117,7 @@ export const lookPresets: readonly LookPreset[] = [
         blue: { hue: -4, sat: 0.05, light: -0.2 },
       },
     },
-    effects: { ...neutralEffects, vignette: 0.45, clarity: 0.2, catsEye: 0.7, microContrast: 0.5 },
+    effects: { ...neutralEffects, vignette: 0.45, clarity: 0.2, catsEye: 0.7, microContrast: 0.5, bokehRim: 0.6 },
   },
   {
     id: "rangefinder-mono",
@@ -127,6 +133,6 @@ export const lookPresets: readonly LookPreset[] = [
       rolloff: 0.6,
       shadowLift: 0.02,
     },
-    effects: { ...neutralEffects, vignette: 0.4, clarity: 0.2, catsEye: 0.6, microContrast: 0.6, grain: 0.3 },
+    effects: { ...neutralEffects, vignette: 0.4, clarity: 0.2, catsEye: 0.6, microContrast: 0.6, grain: 0.3, bokehRim: -0.5 },
   },
 ];

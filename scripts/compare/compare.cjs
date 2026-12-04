@@ -9,7 +9,8 @@
  *   node compare.cjs prepare <photos.json> <写真のフォルダ>
  *     写真のフォルダにない写真を、photos.json の image から取ってきて、長い辺 PREPARED_LONG_SIDE に縮めて置く
  *   node compare.cjs render <tsc で書き出した src のフォルダ> <写真のフォルダ> <photos.json> <出力のフォルダ>
- *     写真ごとに、None と、src/lut/presets.ts の写り（lookPresets の順）を描いて JPEG で書き出す
+ *     写真ごとに、None と、src/lut/presets.ts の写り（lookPresets の順）を描いて JPEG で書き出す。
+ *     見本の写真には深度がないので、ぼけは作り物の深度（makeSyntheticDepth）で付ける
  *
  * CanvasKit は、環境変数 CANVASKIT_DIR の node_modules から読む（なければ、ふつうに require する）。
  */
@@ -18,12 +19,25 @@ const path = require("node:path");
 
 /** リポジトリに置く写真の長い辺（画素） */
 const PREPARED_LONG_SIDE = 2400;
-/** 見比べに描く大きさ（長い辺の画素）。PR のコメントで見るのに十分で、CPU で描いても速い大きさ */
-const RENDER_LONG_SIDE = 1600;
+/**
+ * 見比べに描く大きさ（長い辺の画素）。PR で並べて見るのに十分な大きさ。
+ * ぼけは CPU で描くと重く、1600 では1枚に100秒ほどかかったので、ここまで小さくする
+ */
+const RENDER_LONG_SIDE = 800;
 /** アプリの仕上げる画面と同じ LUT の格子の数（src/screens/EditScreen.tsx の LUT_SIZE） */
 const LUT_SIZE = 33;
 /** カメラで撮った写真の縦横比（iPhone の 4:3）。写真を、撮った写真と同じ形に切ってから写りを当てる */
 const CAPTURE_RATIO = 4 / 3;
+/**
+ * 見本の写真には深度がないので、ぼけを見るための作り物の深度を当てる。
+ * 上ほど遠く（0）、下ほど近く（1）なる縦のグラデーション。風景の写真なら、空や山が奥、手前の水面や地面が近くになる。
+ * ピントは下から4分の1の高さに合わせる。上はピントより奥のぼけ、いちばん下は手前のぼけになる
+ */
+const SYNTHETIC_FOCUS = 0.75;
+/** 作り物の深度で、ぼけずに残すピントの幅（アプリのピントの範囲のスライダーと同じ単位） */
+const SYNTHETIC_FOCUS_RANGE = 0.05;
+/** 作り物の深度の画像の大きさ（長い辺の画素）。なめらかなグラデーションなので小さくてよい */
+const SYNTHETIC_DEPTH_LONG_SIDE = 256;
 
 function loadCanvasKit() {
   const dir = process.env.CANVASKIT_DIR;
@@ -115,22 +129,53 @@ function makeLutImage(CK, texture) {
   return image;
 }
 
-/** src/render/look.ts の drawLook と renderToJpeg を合わせたもの。深度はないものとして描く */
-function renderLook(CK, effect, modules, photo, soft, preset) {
-  const { buildLut } = modules.builder;
+/** SYNTHETIC_FOCUS の説明にある、作り物の深度の画像（白いほど近い） */
+function makeSyntheticDepth(CK, photo) {
+  const scale = SYNTHETIC_DEPTH_LONG_SIDE / Math.max(photo.width(), photo.height());
+  const w = Math.max(1, Math.round(photo.width() * scale));
+  const h = Math.max(1, Math.round(photo.height() * scale));
+  const pixels = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = Math.round((y / (h - 1)) * 255);
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      pixels[i] = v;
+      pixels[i + 1] = v;
+      pixels[i + 2] = v;
+      pixels[i + 3] = 255;
+    }
+  }
+  const image = CK.MakeImage(
+    { width: w, height: h, colorType: CK.ColorType.RGBA_8888, alphaType: CK.AlphaType.Unpremul, colorSpace: CK.ColorSpace.SRGB },
+    pixels,
+    w * 4,
+  );
+  if (!image) throw new Error("作り物の深度の画像を作れませんでした");
+  return image;
+}
+
+/**
+ * src/render/look.ts の drawLook と renderToJpeg を合わせたもの。深度は makeSyntheticDepth の作り物を使う。
+ * look.preset がない「None」は、アプリと同じく、色も効果も当てずに、ぼけだけを付ける
+ */
+function renderLook(CK, effect, modules, photo, soft, depth, look) {
+  const { buildLut, neutralLook } = modules.builder;
   const { lutToTexture } = modules.texture;
   const { lookUniforms, effectUniforms, cropRect } = modules.lookShader;
-  const blurAmount = modules.presets.blurAmountFor ? modules.presets.blurAmountFor(preset.lens) : 0;
+  const { blurAmountFor, lookPresets, neutralEffects } = modules.presets;
+  const preset = look.preset;
+  // None のぼかしの強さは、アプリの仕上げる画面が最初に入れる値（先頭の写りのレンズ）と同じにする
+  const lens = preset ? preset.lens : lookPresets[0].lens;
   const uniforms = {
     lutSize: LUT_SIZE,
     lutStrength: 1,
-    hasDepth: false,
-    focusDepth: 0.5,
-    focusRange: 0,
-    blurAmount,
-    ...effectUniforms(preset.effects, 1),
+    hasDepth: true,
+    focusDepth: SYNTHETIC_FOCUS,
+    focusRange: SYNTHETIC_FOCUS_RANGE,
+    blurAmount: blurAmountFor(lens),
+    ...effectUniforms(preset ? preset.effects : neutralEffects, 1),
   };
-  const lut = makeLutImage(CK, lutToTexture(buildLut(preset.params, LUT_SIZE)));
+  const lut = makeLutImage(CK, lutToTexture(buildLut(preset ? preset.params : neutralLook, LUT_SIZE)));
   const w = photo.width();
   const h = photo.height();
   const clamp = CK.TileMode.Clamp;
@@ -140,8 +185,7 @@ function renderLook(CK, effect, modules, photo, soft, preset) {
   const children = [
     photo.makeShaderOptions(clamp, clamp, linear, noMip),
     soft.makeShaderOptions(clamp, clamp, linear, noMip, softMatrix),
-    // 深度がない写真と同じく、子の数だけそろえる（hasDepth が0なので読まない）
-    soft.makeShaderOptions(clamp, clamp, linear, noMip, softMatrix),
+    depth.makeShaderOptions(clamp, clamp, linear, noMip, CK.Matrix.scaled(w / depth.width(), h / depth.height())),
     lut.makeShaderOptions(clamp, clamp, linear, noMip),
   ];
   const frame = { width: w, height: h, longSide: Math.max(w, h), depthScale: { scale: 1, offset: 0 } };
@@ -182,14 +226,14 @@ async function render(srcDir, photosDir, photosJson, outDir) {
     if (!source) throw new Error(`${photo.id}.jpg を読めませんでした`);
     const { surface, image } = drawScaled(CK, source, RENDER_LONG_SIDE, CAPTURE_RATIO);
     const soft = makeSoft(CK, image, modules.lookShader.SOFT_SIGMA_RATIO);
+    const depth = makeSyntheticDepth(CK, image);
     for (const look of looks) {
-      const file = path.join(outDir, `${photo.id}-${look.id}.jpg`);
-      const bytes = look.preset
-        ? renderLook(CK, effect, modules, image, soft, look.preset)
-        : image.encodeToBytes(CK.ImageFormat.JPEG, 88);
-      fs.writeFileSync(file, bytes);
+      const started = Date.now();
+      fs.writeFileSync(path.join(outDir, `${photo.id}-${look.id}.jpg`), renderLook(CK, effect, modules, image, soft, depth, look));
+      console.log(`${photo.id}-${look.id}: ${Date.now() - started}ms`);
     }
     manifest.photos.push({ id: photo.id, title: photo.title });
+    depth.delete();
     soft.delete();
     surface.delete();
     source.delete();

@@ -41,4 +41,4 @@ npm run ios
 | `scripts/compare/` | 見本の写真に写りを当てて見比べる画像を作るスクリプトと、見本の写真 |
 | `docs/` | 画面の決まりのうちfukamiで変えた所と、試作で確かめたこと |
 
-CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。写り（`src/lut/`・`src/render/`）にかかわるPRでは、`.github/workflows/look-compare.yml`が見本の写真にNone・Film・Classic・Monoを当て、変える前と後を並べてPRにコメントします。
+CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。写り（`src/lut/`・`src/render/`）にかかわるPRでは、`.github/workflows/look-compare.yml`が見本の写真にNone・Film・Classic・Monoを当て、変える前と後をPRの説明のスクリーンショットの欄に並べます（いつものCIとは別のワークフローで、写りにかかわるPRのときだけ流れます）。
