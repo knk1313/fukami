@@ -98,4 +98,20 @@ export const lookPresets: readonly LookPreset[] = [
     },
     effects: { ...neutralEffects, crop: "3:2", vignette: 0.45, clarity: 0.2, catsEye: 0.7, microContrast: 0.5 },
   },
+  {
+    id: "rangefinder-mono",
+    name: "Rangefinder Mono",
+    description:
+      "白黒専用のデジタル機を目安にした写り。黄色のフィルターで空を少し暗くし、肌を明るく残す。中間の明暗をはっきりさせ、白はなだらかに飛ばし、細かい粒子を乗せる",
+    lens: { lens: "50mm f/2", focalMm: 50, fNumber: 2 },
+    params: {
+      ...neutralLook,
+      monochrome: 1,
+      monoFilter: { hue: 50, amount: 0.5 },
+      tone: 0.6,
+      rolloff: 0.6,
+      shadowLift: 0.02,
+    },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.4, clarity: 0.2, catsEye: 0.6, microContrast: 0.6, grain: 0.3 },
+  },
 ];

@@ -1,8 +1,8 @@
 import { blurAmountFor, lookPresets } from "../src/lut";
 
 describe("lookPresets", () => {
-  it("名前を英語のまま、Leica M6 と Rangefinder を用意する", () => {
-    expect(lookPresets.map((p) => p.name)).toEqual(["Leica M6", "Rangefinder"]);
+  it("名前を英語のまま、Leica M6 と Rangefinder と Rangefinder Mono を用意する", () => {
+    expect(lookPresets.map((p) => p.name)).toEqual(["Leica M6", "Rangefinder", "Rangefinder Mono"]);
   });
 
   it("id は重ならない", () => {
