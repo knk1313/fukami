@@ -3,6 +3,13 @@
 /** 白とびの割合がこれ以上なら、知らせる（0.5%） */
 export const CLIP_WARNING = 0.005;
 
+/** 白とびの割合を「0.5」「3」のような百分率の数で書く。1%未満は小数1桁にする（知らせ始める0.5%を「1%」と見せないため） */
+export function formatClipped(clipped: number): string {
+  const percent = clipped * 100;
+  if (percent < 1) return (Math.round(percent * 10) / 10).toFixed(1);
+  return `${Math.round(percent)}`;
+}
+
 /**
  * 明るさごとの数から、塗りつぶしたグラフの形（SVG の path）を作る。
  * 一番多い所を高さいっぱいにし、少ない所も見えるように平方根で縮める

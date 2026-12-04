@@ -20,7 +20,7 @@
 | 撮る前の設定 | ファインダーの上に`ValueChip`の札（名前と今の値）を並べ、触ると`CameraControlPanel`（写りの札では写りの選択）が`OverlayPanel`の面でファインダーの下側に重なって開く。ヒストグラムとゼブラの札は、触るたびに入れたり切ったりする（[capture.md](capture.md)） | ファインダーを隠さずに今の値を見せ、触った値だけを調整するため |
 | ヒストグラム | `Histogram`の小さなグラフを札の列の下、右端に重ね、触ると大きくする。白とびの割合は危険の文字色で出す | ファインダーをなるべく隠さずに、明るさの分布を見せるため |
 
-`Slider`、`PanelTabs`、`ChoiceChips`、`Shutter`、`Capsule`、`ValueChip`、`CameraControlPanel`、`OverlayPanel`は`src/components/`にあります。ほかのアプリでも要るなら、mobile-foundationへ移します。
+`Slider`、`PanelTabs`、`ChoiceChips`、`Shutter`、`Capsule`、`ValueChip`、`CameraControlPanel`、`OverlayPanel`、`Histogram`は`src/components/`にあります。ほかのアプリでも要るなら、mobile-foundationへ移します。
 
 ## まだ決めていないこと
 

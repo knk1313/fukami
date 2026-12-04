@@ -184,6 +184,8 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
             onCameraReady={({ nativeEvent }) => {
               // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、画面の表示も戻す
               setRawSkipped(null);
+              // 前に開いていたときのヒストグラムを出さない
+              histogramFeed.push(null);
               setCamera({
                 status: "ready",
                 depthSupported: nativeEvent.depthSupported,
@@ -201,7 +203,10 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
             viewfinderLut={lut}
             histogramEnabled={histogramOn}
             zebraEnabled={zebraOn}
-            onHistogram={({ nativeEvent }) => histogramFeed.push(nativeEvent)}
+            onHistogram={({ nativeEvent }) => {
+              // 切った後に届いた分は使わない（入れ直したときに古い形を出さないため）
+              if (histogramOn) histogramFeed.push(nativeEvent);
+            }}
             onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
@@ -279,8 +284,8 @@ export function CaptureScreen({ initialLookId, onPhoto }: CaptureScreenProps) {
                   toggle
                   accessibilityLabel="ヒストグラム"
                   onPress={() => {
-                    // 切ったら、前の値を残さない（入れ直したときに古い形を出さないため）
-                    if (histogramOn) histogramFeed.push(null);
+                    // 入れたときは、前の値を消してから新しい値を待つ（古い形を出さないため）
+                    if (!histogramOn) histogramFeed.push(null);
                     setHistogramOn(!histogramOn);
                   }}
                 />

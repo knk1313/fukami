@@ -3,7 +3,7 @@ import { Text } from "@knk1313/mobile-foundation";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 
-import { CLIP_WARNING, histogramPath, type HistogramFeed } from "../features/histogram";
+import { CLIP_WARNING, formatClipped, histogramPath, type HistogramFeed } from "../features/histogram";
 import { useStageTheme } from "../theme/stage";
 
 export interface HistogramProps {
@@ -33,7 +33,7 @@ export function Histogram({ feed }: HistogramProps) {
     [bins, size.width, size.height],
   );
   const warn = clipped >= CLIP_WARNING;
-  const percent = Math.max(1, Math.round(clipped * 100));
+  const percent = formatClipped(clipped);
   if (!sample) return null;
   return (
     <Pressable
@@ -54,7 +54,7 @@ export function Histogram({ feed }: HistogramProps) {
       </Canvas>
       {warn ? (
         <View style={{ alignSelf: "flex-end" }}>
-          <Text variant="caption" style={{ color: theme.colors["danger-text"] }}>
+          <Text variant="caption" tone="danger">
             {`白とび ${percent}%`}
           </Text>
         </View>

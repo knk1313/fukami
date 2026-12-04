@@ -1,4 +1,4 @@
-import { createHistogramFeed, histogramPath } from "../src/features/histogram";
+import { createHistogramFeed, formatClipped, histogramPath } from "../src/features/histogram";
 
 describe("histogramPath", () => {
   it("空の段や大きさのないグラフでは、何も描かない", () => {
@@ -14,6 +14,14 @@ describe("histogramPath", () => {
     const path = histogramPath([0.25, 1], 100, 40);
     // 0.25 は平方根で 0.5 になり、高さの半分まで上がる
     expect(path).toBe("M0 40 L0.00 20.00 L50.00 20.00 L50.00 0.00 L100.00 0.00 L100 40 Z");
+  });
+});
+
+describe("formatClipped", () => {
+  it("1%未満は小数1桁、それ以上は整数で書く", () => {
+    expect(formatClipped(0.005)).toBe("0.5");
+    expect(formatClipped(0.0149)).toBe("1");
+    expect(formatClipped(0.234)).toBe("23");
   });
 });
 
