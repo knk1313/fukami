@@ -48,7 +48,7 @@ export function GlassButton({ icon, accessibilityLabel, onPress, disabled, pendi
   const diameter = size ?? theme.hitSize;
   const slop = Math.max(0, (theme.hitSize - diameter) / 2);
   const shape = SHAPES[icon];
-  const iconColor = selected ? "#1c1c1e" : "#ffffff";
+  const iconColor = selected ? theme.glass.onForeground : theme.glass.foreground;
   // 押している間は少し縮み、離すとバネで戻る
   const [scale] = useState(() => new Animated.Value(1));
   const press = (to: number) => Animated.spring(scale, { toValue: to, ...springConfig }).start();
