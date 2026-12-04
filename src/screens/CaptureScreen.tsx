@@ -1,6 +1,6 @@
-import { EmptyState, Text } from "@knk1313/mobile-foundation";
+import { EmptyState } from "@knk1313/mobile-foundation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
@@ -12,15 +12,17 @@ import FukamiDepth, {
   type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
-import { ChoiceChips, type Choice } from "../components/ChoiceChips";
+import { ChoiceChips } from "../components/ChoiceChips";
 import { GlassButton } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
+import { LibraryButton } from "../components/LibraryButton";
 import { Histogram } from "../components/Histogram";
 import { Shutter } from "../components/Shutter";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
+import { cameraChoices } from "../features/cameraChoices";
 import { autoControls, type CameraControls } from "../features/exposure";
 import { createHistogramFeed } from "../features/histogram";
-import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
+import { NO_LOOK_ID, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
@@ -84,12 +86,6 @@ function useAnimatedRect(target: { left: number; top: number; width: number; hei
   }, [left, top, width, height, values]);
   return { position: "absolute" as const, ...values };
 }
-
-/** 撮る画面で選べるカメラ。先頭の iPhone は、フィルターを当てない */
-const CAMERAS: readonly Choice[] = [
-  { id: NO_LOOK_ID, label: NO_LOOK_NAME },
-  ...lookPresets.map((p) => ({ id: p.id, label: p.name, description: p.description })),
-];
 
 type CameraState =
   | { status: "starting" }
@@ -329,39 +325,14 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       {/* カメラの選択。最初は iPhone（フィルターなし） */}
       {hasCamera ? (
         <View style={{ marginTop: theme.spacing.s, paddingHorizontal: theme.spacing.m }}>
-          <ChoiceChips choices={CAMERAS} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
+          <ChoiceChips choices={cameraChoices} value={lookKey} onChange={setLookId} accessibilityLabel="カメラ" centered />
         </View>
       ) : null}
 
       {/* 下の列：写真から選ぶ、シャッター */}
       <View style={[styles.controls, styles.fill, { paddingHorizontal: theme.spacing.l }]}>
         <View style={styles.side}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="写真から選ぶ"
-            aria-disabled={busy !== null}
-            aria-busy={busy === "pick"}
-            disabled={busy !== null}
-            onPress={pick}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: theme.radius.lg,
-              borderWidth: 1.5,
-              borderColor: theme.stage.selected,
-              backgroundColor: theme.colors.muted,
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "hidden",
-              opacity: busy !== null ? 0.5 : 1,
-            }}
-          >
-            {latestUri ? (
-              <Image source={{ uri: latestUri }} accessibilityIgnoresInvertColors style={{ width: "100%", height: "100%" }} resizeMode="cover" />
-            ) : (
-              <Text variant="caption">{busy === "pick" ? "読込中" : "写真"}</Text>
-            )}
-          </Pressable>
+          <LibraryButton thumbnailUri={latestUri} onPress={pick} disabled={busy !== null} pending={busy === "pick"} />
         </View>
         {hasCamera ? (
           <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
@@ -390,5 +361,4 @@ const styles = StyleSheet.create({
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
   controls: { flexDirection: "row", alignItems: "center" },
   side: { flex: 1, alignItems: "flex-start" },
-  end: { alignItems: "flex-end" },
 });
