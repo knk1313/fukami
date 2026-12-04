@@ -70,6 +70,8 @@ export interface CameraReadyEvent {
    * 日本や韓国などの、決まりで鳴らす必要がある所では false
    */
   shutterSoundSuppressionSupported: boolean;
+  /** 撮る前に変えられる範囲（docs/capture.md） */
+  controls: CameraControlRanges;
 }
 
 export interface CameraErrorEvent {
@@ -82,8 +84,65 @@ export interface DepthCameraViewProps {
   shutterSoundEnabled: boolean;
   onCameraReady?: (event: { nativeEvent: CameraReadyEvent }) => void;
   onCameraError?: (event: { nativeEvent: CameraErrorEvent }) => void;
+  /** 手動の露出。null なら端末に任せる */
+  manualExposure?: ManualExposure | null;
+  /** 露出補正（段）。端末に任せた露出のときだけ効く */
+  exposureBias?: number;
+  /** ホワイトバランスの色温度（K）。null なら端末に任せる */
+  whiteBalance?: number | null;
+  /** ピントの位置。0が一番近く、1が一番遠い。null なら端末に任せる */
+  lensPosition?: number | null;
+  /** 露出・ホワイトバランス・ピントの今の値。4分の1秒ごとに読み、札に出す細かさで変わったときと、触って合わせたときに届く */
+  onCameraStatus?: (event: { nativeEvent: CameraStatusEvent }) => void;
 }
 
 export interface DepthCameraViewRef {
   takePictureAsync(): Promise<CapturedPhoto>;
+  /**
+   * 画面の (x, y)（カメラの画面の左上からの点）に、ピントと露出を合わせる。
+   * lock なら、合わせた後で固定する。lock でなければ、前の固定を外す
+   */
+  focusAtAsync(x: number, y: number, lock: boolean): Promise<void>;
+}
+
+/** 手動の露出。ISO とシャッター速度（秒）の組 */
+export interface ManualExposure {
+  iso: number;
+  duration: number;
+}
+
+/** 撮る前に変えられる範囲と、手動にできるか。使っているカメラの形式で決まる */
+export interface CameraControlRanges {
+  minISO: number;
+  maxISO: number;
+  /** シャッター速度（秒） */
+  minDuration: number;
+  maxDuration: number;
+  /** 露出補正（段） */
+  minBias: number;
+  maxBias: number;
+  manualExposure: boolean;
+  manualWhiteBalance: boolean;
+  manualFocus: boolean;
+  /** 触った場所にピントや露出を合わせられるか */
+  pointOfInterest: boolean;
+}
+
+/** 露出・ホワイトバランス・ピントの今の値。端末に任せているときは、端末が選んだ値 */
+export interface CameraStatusEvent {
+  iso: number;
+  /** シャッター速度（秒） */
+  duration: number;
+  exposureBias: number;
+  /** 測った明るさと、狙った明るさの差（段）。手動の露出で、明るすぎると正、暗すぎると負 */
+  exposureOffset: number;
+  /** 色温度（K）。読めなかったときはない */
+  whiteBalance?: number;
+  lensPosition: number;
+  /** 自動か。頼んだ値ではなく、カメラが今そうなっているかで決まる */
+  exposureAuto: boolean;
+  whiteBalanceAuto: boolean;
+  focusAuto: boolean;
+  /** 長押しで、ピントと露出を固定しているか */
+  locked: boolean;
 }

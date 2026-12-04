@@ -21,11 +21,33 @@ public class FukamiDepthModule: Module {
     }
 
     View(FukamiDepthCameraView.self) {
-      Events("onCameraReady", "onCameraError")
+      Events("onCameraReady", "onCameraError", "onCameraStatus")
 
       // false なら、iOS が許す端末でシャッター音を消す
       Prop("shutterSoundEnabled") { (view: FukamiDepthCameraView, enabled: Bool) in
         view.setShutterSoundEnabled(enabled)
+      }
+
+      // 撮る前の露出・ホワイトバランス・ピント（docs/capture.md）。null は端末に任せる
+      Prop("manualExposure") { (view: FukamiDepthCameraView, value: ManualExposure?) in
+        view.setManualExposure(value)
+      }
+
+      Prop("exposureBias") { (view: FukamiDepthCameraView, value: Double) in
+        view.setExposureBias(value)
+      }
+
+      Prop("whiteBalance") { (view: FukamiDepthCameraView, value: Double?) in
+        view.setWhiteBalance(value)
+      }
+
+      Prop("lensPosition") { (view: FukamiDepthCameraView, value: Double?) in
+        view.setLensPosition(value)
+      }
+
+      // 触った場所にピントと露出を合わせる。lock なら合わせた後で固定する
+      AsyncFunction("focusAtAsync") { (view: FukamiDepthCameraView, x: Double, y: Double, lock: Bool) in
+        view.focus(atX: x, y: y, lock: lock)
       }
 
       AsyncFunction("takePictureAsync") { (view: FukamiDepthCameraView, promise: Promise) in
