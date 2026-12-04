@@ -1,16 +1,21 @@
 import { Banner, Button, EmptyState, Stack, Text } from "@knk1313/mobile-foundation";
-import { useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import FukamiDepth, {
   DepthCameraView,
+  type CameraControlRanges,
+  type CameraStatusEvent,
   type DepthCameraViewRef,
   type LoadedPhoto,
   type RawFormat,
 } from "../../modules/fukami-depth";
+import { CameraControlPanel } from "../components/CameraControlPanel";
 import { Capsule } from "../components/Capsule";
 import { Shutter } from "../components/Shutter";
+import { ValueChip } from "../components/ValueChip";
+import { autoControls, chipTexts, type CameraControls, type ControlKind } from "../features/exposure";
 import { pickPhoto } from "../features/photo";
 import { useShutterSound } from "../features/settings";
 import { useStageTheme } from "../theme/stage";
@@ -28,8 +33,25 @@ type CameraState =
       rawFormat: RawFormat;
       /** 撮る深度の大きさ（例：768×576）。実機で、一番大きい深度で撮れているかを見るため */
       depthSize: string | null;
+      /** 撮る前に変えられる範囲（docs/capture.md） */
+      ranges: CameraControlRanges;
     }
   | { status: "error"; message: string };
+
+/** 札の読み上げ。札の短い名前の代わりに伝える */
+const CHIP_NAMES: Record<ControlKind, string> = {
+  iso: "ISO感度",
+  shutter: "シャッター速度",
+  whiteBalance: "ホワイトバランス",
+  bias: "露出補正",
+  focus: "ピント",
+};
+
+/** 触った所に出す輪の直径と、固定しないときに輪を消すまでの時間（ミリ秒） */
+const FOCUS_RING = 64;
+const FOCUS_RING_MS = 1500;
+/** この長さ（ミリ秒）押し続けると、ピントと露出を固定する */
+const LOCK_PRESS_MS = 500;
 
 const RAW_LABELS: Record<RawFormat, string> = {
   proraw: "ProRAW",
@@ -47,7 +69,34 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
   const [shutterSound, setShutterSound] = useShutterSound();
   // RAWで撮れなかったときの理由（以後は普通の写真で撮る）。撮れたときは null
   const [rawSkipped, setRawSkipped] = useState<string | null>(null);
+  // 撮る前の露出・ホワイトバランス・ピントの指定と、カメラから届く今の値（docs/capture.md）
+  const [controls, setControls] = useState<CameraControls>(autoControls);
+  const [status, setStatus] = useState<CameraStatusEvent | null>(null);
+  const [openControl, setOpenControl] = useState<ControlKind | null>(null);
+  // 触った所に出す輪。固定したときは消さずに残す
+  const [focusMark, setFocusMark] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const hasCamera = Platform.OS === "ios";
+
+  useEffect(() => {
+    if (!focusMark || focusMark.locked) return;
+    const timer = setTimeout(() => setFocusMark(null), FOCUS_RING_MS);
+    return () => clearTimeout(timer);
+  }, [focusMark]);
+
+  const locked = status?.locked ?? false;
+
+  // 触ったらそこに合わせ、長押しなら合わせた後で固定する。調整を開いているときは、閉じるだけにする
+  function focusAt(e: GestureResponderEvent, lock: boolean) {
+    if (openControl !== null) {
+      setOpenControl(null);
+      return;
+    }
+    const { locationX: x, locationY: y } = e.nativeEvent;
+    setFocusMark({ x, y, locked: lock });
+    cameraRef.current?.focusAtAsync(x, y, lock).catch(() => {
+      // カメラが閉じている間などは合わせられない。次に触ったときにやり直せばよい
+    });
+  }
 
   async function run(kind: "capture" | "pick", task: () => Promise<LoadedPhoto | null>) {
     setBusy(kind);
@@ -118,8 +167,14 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
                 soundSuppressible: nativeEvent.shutterSoundSuppressionSupported,
                 rawFormat: nativeEvent.rawFormat,
                 depthSize: nativeEvent.depthFormat?.match(/\d+×\d+/)?.[0] ?? null,
+                ranges: nativeEvent.controls,
               });
             }}
+            manualExposure={controls.manualExposure}
+            exposureBias={controls.exposureBias}
+            whiteBalance={controls.whiteBalance}
+            lensPosition={controls.lensPosition}
+            onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
             onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
           />
         ) : (
@@ -130,7 +185,68 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
             />
           </View>
         )}
-        {depthLabel ? <Capsule style={[styles.top, { top: theme.spacing.m }]}>{depthLabel}</Capsule> : null}
+        {camera.status === "ready" && camera.ranges.pointOfInterest ? (
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            accessibilityRole="button"
+            accessibilityLabel="ファインダー"
+            accessibilityHint="触るとそこにピントと露出を合わせ、長押しで固定します"
+            delayLongPress={LOCK_PRESS_MS}
+            onPress={(e) => focusAt(e, false)}
+            onLongPress={(e) => focusAt(e, true)}
+          />
+        ) : null}
+        {focusMark ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.ring,
+              {
+                left: focusMark.x - FOCUS_RING / 2,
+                top: focusMark.y - FOCUS_RING / 2,
+                width: FOCUS_RING,
+                height: FOCUS_RING,
+                borderRadius: theme.radius.full,
+                borderColor: theme.colors.foreground,
+              },
+            ]}
+          />
+        ) : null}
+        <View pointerEvents="box-none" style={[styles.top, { top: theme.spacing.m, gap: theme.spacing.s }]}>
+          {depthLabel ? <Capsule>{depthLabel}</Capsule> : null}
+          {camera.status === "ready" ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityLabel="撮る前の設定"
+              contentContainerStyle={{ gap: theme.spacing.s, paddingHorizontal: theme.spacing.m }}
+            >
+              {chipTexts(status).map((chip) => (
+                <ValueChip
+                  key={chip.kind}
+                  label={chip.label}
+                  value={chip.value}
+                  auto={chip.auto}
+                  selected={openControl === chip.kind}
+                  accessibilityLabel={CHIP_NAMES[chip.kind]}
+                  onPress={() => setOpenControl(openControl === chip.kind ? null : chip.kind)}
+                />
+              ))}
+            </ScrollView>
+          ) : null}
+          {locked ? <Capsule>AE/AFロック</Capsule> : null}
+        </View>
+        {camera.status === "ready" && openControl !== null ? (
+          <CameraControlPanel
+            kind={openControl}
+            ranges={camera.ranges}
+            status={status}
+            controls={controls}
+            onChange={setControls}
+            onClose={() => setOpenControl(null)}
+            style={[styles.panel, { left: theme.spacing.s, right: theme.spacing.s, bottom: theme.spacing.s }]}
+          />
+        ) : null}
       </View>
 
       <Stack padding="m" gap="m">
@@ -182,7 +298,9 @@ export function CaptureScreen({ onPhoto }: CaptureScreenProps) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  top: { position: "absolute" },
+  top: { position: "absolute", left: 0, right: 0 },
+  panel: { position: "absolute" },
+  ring: { position: "absolute", borderWidth: 1.5 },
   // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
   controls: { flexDirection: "row", alignItems: "center" },
   side: { flex: 1, alignItems: "flex-start" },

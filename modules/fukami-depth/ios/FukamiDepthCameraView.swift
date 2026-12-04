@@ -10,6 +10,8 @@ import ExpoModulesCore
 class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   let onCameraReady = EventDispatcher()
   let onCameraError = EventDispatcher()
+  /** 露出・ホワイトバランス・ピントの今の値。変わったときだけ、間を空けて知らせる */
+  let onCameraStatus = EventDispatcher()
 
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
@@ -23,6 +25,12 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   /** RAWで撮れなかったときの、AVFoundation の理由。以後は深度を優先して、普通の写真だけで撮る */
   private var rawFailure: String?
   private var pending: [Int64: PendingCapture] = [:]
+  /** 使っているカメラ。設定が終わるまでは nil */
+  private var device: AVCaptureDevice?
+  /** 撮る前の露出・ホワイトバランス・ピントの指定（CameraControls.swift） */
+  private var controls = CameraControlState()
+  private var statusTimer: DispatchSourceTimer?
+  private var lastStatus: [String: Any]?
 
   /** 撮るRAWの形式 */
   private struct RawChoice {
@@ -65,6 +73,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     layer.addSublayer(previewLayer)
   }
 
+  deinit {
+    statusTimer?.cancel()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     previewLayer.frame = bounds
@@ -75,9 +87,13 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     if window != nil {
       start()
     } else {
-      sessionQueue.async { [session] in
-        if session.isRunning {
-          session.stopRunning()
+      sessionQueue.async { [weak self] in
+        guard let self else { return }
+        // 画面に出ていない間は、今の値を読まない
+        self.statusTimer?.cancel()
+        self.statusTimer = nil
+        if self.session.isRunning {
+          self.session.stopRunning()
         }
       }
     }
@@ -115,6 +131,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       guard let self else { return }
       if !self.configured {
         guard self.configure() else { return }
+      } else if let device = self.device {
+        // 画面に戻ってきたとき。止めている間に、ほかのアプリがカメラの設定を変えていることがあるので、当て直す
+        CameraControls.applyAll(device, self.controls)
+        self.lastStatus = nil
+        self.startStatusTimer()
       }
       if !self.session.isRunning {
         self.session.startRunning()
@@ -152,6 +173,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     photoOutput.maxPhotoQualityPrioritization = .quality
     session.commitConfiguration()
     configured = true
+    device = choice.device
+    // 設定が終わる前に JS から届いた指定を、ここでまとめて当てる
+    CameraControls.applyAll(choice.device, controls)
+    let controlRanges = CameraControls.ranges(choice.device)
+    startStatusTimer()
 
     let enabled = depthEnabled
     let rawKind = raw?.kind ?? "none"
@@ -167,6 +193,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "rawFormat": rawKind,
         "device": deviceName,
         "shutterSoundSuppressionSupported": soundSuppressible,
+        "controls": controlRanges,
       ]
       if let depthFormat {
         event["depthFormat"] = depthFormat
@@ -250,6 +277,95 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       }
     } catch {
       // 既定の形式のまま撮る
+    }
+  }
+
+  /** 手動の露出（ISO とシャッター速度）。nil なら端末に任せる */
+  func setManualExposure(_ value: ManualExposure?) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.controls.manualExposure = value.map { (iso: Float($0.iso), duration: $0.duration) }
+      if let device = self.device {
+        CameraControls.updateExposure(device, self.controls)
+      }
+    }
+  }
+
+  func setExposureBias(_ value: Double) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.controls.exposureBias = Float(value)
+      if let device = self.device {
+        CameraControls.updateBias(device, self.controls)
+      }
+    }
+  }
+
+  /** ホワイトバランスの色温度（K）。nil なら端末に任せる */
+  func setWhiteBalance(_ value: Double?) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.controls.whiteBalance = value.map { Float($0) }
+      if let device = self.device {
+        CameraControls.updateWhiteBalance(device, self.controls)
+      }
+    }
+  }
+
+  /** ピントの位置（0が一番近く、1が一番遠い）。nil なら端末に任せる */
+  func setLensPosition(_ value: Double?) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.controls.lensPosition = value.map { Float($0) }
+      if let device = self.device {
+        CameraControls.updateFocus(device, self.controls)
+      }
+    }
+  }
+
+  /**
+   画面の (x, y)（この画面の左上からの点）に、ピントと露出を合わせる。lock なら、合わせた後で固定する。
+   lock でなければ、前の固定を外して、合わせ続ける
+   */
+  func focus(atX x: Double, y: Double, lock: Bool) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let converted = self.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: x, y: y))
+      // 写真の外（上下の黒い所）を触ったときは、端に寄せる
+      let point = CGPoint(x: min(max(converted.x, 0), 1), y: min(max(converted.y, 0), 1))
+      self.sessionQueue.async {
+        self.controls.point = point
+        self.controls.locked = lock
+        if let device = self.device {
+          CameraControls.updatePoint(device, self.controls)
+        }
+        self.emitStatus(force: true)
+      }
+    }
+  }
+
+  /** sessionQueue の上で呼ぶ。今の値を、4分の1秒ごとに読んで知らせる */
+  private func startStatusTimer() {
+    statusTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
+    timer.schedule(deadline: .now(), repeating: .milliseconds(250))
+    timer.setEventHandler { [weak self] in
+      self?.emitStatus(force: false)
+    }
+    timer.resume()
+    statusTimer = timer
+  }
+
+  /** sessionQueue の上で呼ぶ。前に知らせた値と同じなら知らせない（force のときは知らせる） */
+  private func emitStatus(force: Bool) {
+    guard let device, session.isRunning else { return }
+    let status = CameraControls.status(device, controls)
+    if !force, let lastStatus, NSDictionary(dictionary: lastStatus).isEqual(to: status) {
+      return
+    }
+    lastStatus = status
+    DispatchQueue.main.async { [weak self] in
+      self?.onCameraStatus(status)
     }
   }
 
