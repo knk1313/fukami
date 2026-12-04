@@ -112,12 +112,18 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   const [panelFade] = useState(() => new Animated.Value(1));
   const panelScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const setPanel = (next: Panel) => {
-    if (next === panel) return;
-    setPanelNow(next);
+    if (next !== panel) setPanelNow(next);
+  };
+  // 薄くするのは、新しい中身が画面に出る直前（描き終えてから）にする。押した時点で薄くすると、
+  // 描き終えるまでの間、前の中身も新しい中身も見えない空の面が出る
+  const panelShown = useRef(panel);
+  useLayoutEffect(() => {
+    if (panelShown.current === panel) return;
+    panelShown.current = panel;
     panelScroll.current?.scrollTo({ y: 0, animated: false });
     panelFade.setValue(0);
     Animated.timing(panelFade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-  };
+  }, [panel, panelFade]);
   // スライダーを動かすたびに増やす。動かしている間だけ、プレビューを半分の解像度で描く（useSettled）。
   // フィルターの切り替えや、ピントを触ったときのような一度きりの変更は、初めから細かく描き、描き直しを1回で済ませる
   const [slideTick, setSlideTick] = useState(0);
@@ -226,7 +232,9 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   function onLayout(e: LayoutChangeEvent) {
     const { width, height } = e.nativeEvent.layout;
     // 大きさが変わると（調整の面を開閉すると）、拡大の基準が変わるので、拡大を戻す
-    if (width !== view.width || height !== view.height) gesture.reset();
+    // 同じ大きさなら、プレビューを描き直さないように、値を変えない
+    if (width === view.width && height === view.height) return;
+    gesture.reset();
     setView({ width, height });
   }
 
