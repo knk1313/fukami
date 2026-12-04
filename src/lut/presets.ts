@@ -64,19 +64,11 @@ export interface LookPreset {
 
 export const lookPresets: readonly LookPreset[] = [
   {
-    id: "contax-t2",
-    name: "Contax T2",
-    description: "くっきり。彩度とコントラストを少し上げ、局所コントラストで立体感を出し、四隅を少し暗くする",
-    lens: { lens: "Sonnar 38mm f/2.8", focalMm: 38, fNumber: 2.8 },
-    params: { ...neutralLook, temperature: 0.02, contrast: 0.2, saturation: 0.2 },
-    effects: { ...neutralEffects, crop: "3:2", vignette: 0.5, clarity: 0.5, grain: 0.5 },
-  },
-  {
     id: "leica-m6",
     name: "Leica M6",
     description: "旅行・街スナップ向け。全体のコントラストは低め、暗部を持ち上げ、ハイライトにうっすら光のにじみを足す",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
     params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03 },
-    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.6 },
+    effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4 },
   },
 ];

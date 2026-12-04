@@ -4,7 +4,7 @@ import { Canvas, Circle, Group, Path, RoundedRect } from "@shopify/react-native-
 const BASE_WIDTH = 64;
 const BASE_HEIGHT = 44;
 
-export type CameraKind = "iphone" | "contax-t2" | "leica-m6";
+export type CameraKind = "iphone" | "leica-m6";
 
 export interface CameraIconProps {
   kind: CameraKind;
@@ -13,7 +13,7 @@ export interface CameraIconProps {
   color: string;
 }
 
-/** カメラの線画。iPhone、Contax T2、Leica M6 の3つ。装飾なので、読み上げからは外す */
+/** カメラの線画。iPhone と Leica M6 の2つ。装飾なので、読み上げからは外す */
 export function CameraIcon({ kind, width, color }: CameraIconProps) {
   const scale = width / BASE_WIDTH;
   const common = { style: "stroke", strokeWidth: 1.6, color } as const;
@@ -31,16 +31,6 @@ export function CameraIcon({ kind, width, color }: CameraIconProps) {
             <RoundedRect x={22} y={5} width={12} height={12} r={3} {...common} />
             <Circle cx={26} cy={9} r={1.8} {...common} />
             <Circle cx={30} cy={13} r={1.8} {...common} />
-          </>
-        ) : null}
-        {kind === "contax-t2" ? (
-          <>
-            <RoundedRect x={44} y={6} width={7} height={4} r={1} {...common} />
-            <RoundedRect x={4} y={10} width={56} height={28} r={7} {...common} />
-            <RoundedRect x={9} y={15} width={10} height={5} r={1} {...common} />
-            <RoundedRect x={45} y={15} width={9} height={5} r={1} {...common} />
-            <Circle cx={32} cy={25} r={9} {...common} />
-            <Circle cx={32} cy={25} r={4.5} {...common} />
           </>
         ) : null}
         {kind === "leica-m6" ? (

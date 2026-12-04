@@ -56,7 +56,7 @@ describe("lutToTexture", () => {
   });
 
   it("細かすぎるLUTは、GPUで読める大きさに読み直す", () => {
-    const lut = buildLut(lookPresets[1].params, 80);
+    const lut = buildLut(lookPresets[0].params, 80);
     const tex = lutToTexture(lut);
     expect(tex.size).toBe(MAX_TEXTURE_LUT_SIZE);
     expect(tex.width).toBe(MAX_TEXTURE_LUT_SIZE * MAX_TEXTURE_LUT_SIZE);

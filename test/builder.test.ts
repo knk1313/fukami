@@ -91,7 +91,7 @@ describe("buildLut と sampleLut", () => {
   });
 
   it("格子の間では、applyLook に近い色を返す", () => {
-    const params = lookPresets.find((p) => p.id === "contax-t2")!.params;
+    const params = lookPresets.find((p) => p.id === "leica-m6")!.params;
     const lut = buildLut(params, 33);
     for (const c of samples) {
       const expected = applyLook(params, c);
