@@ -8,6 +8,49 @@ export interface ToneTint {
   amount: number;
 }
 
+/** 色相の帯の名前。OKLab の色相で、赤から順に並べる */
+export const colorBandNames = ["red", "orange", "yellow", "green", "aqua", "blue", "magenta"] as const;
+export type ColorBandName = (typeof colorBandNames)[number];
+
+/** 色相の帯ごとの調整。灰色（色のない所）は、どの値でも変わらない */
+export interface ColorBand {
+  /** 色相を回す角度（度）。正で、赤→黄→緑→青の向きに回る。-30〜30 */
+  hue: number;
+  /** 鮮やかさ。-1（灰色）〜1（2倍） */
+  sat: number;
+  /** 明るさ。-1（暗く）〜1（明るく）。鮮やかな色ほど効く */
+  light: number;
+}
+
+export type ColorBands = Record<ColorBandName, ColorBand>;
+
+/**
+ * 帯の真ん中の色相（OKLab の色相、度）。
+ * 純色のおよその位置：赤 29、黄 110、緑 142、シアン 195、青 264、マゼンタ 328。
+ * orange は肌の色（およそ 40〜70）を含む
+ */
+export const colorBandHues: Record<ColorBandName, number> = {
+  red: 25,
+  orange: 60,
+  yellow: 100,
+  green: 145,
+  aqua: 200,
+  blue: 255,
+  magenta: 320,
+};
+
+const zeroBand: ColorBand = { hue: 0, sat: 0, light: 0 };
+
+export const neutralColorBands: ColorBands = {
+  red: zeroBand,
+  orange: zeroBand,
+  yellow: zeroBand,
+  green: zeroBand,
+  aqua: zeroBand,
+  blue: zeroBand,
+  magenta: zeroBand,
+};
+
 /**
  * 自分でLUTを作るときの調整の値。0（ToneTint は amount が0）のとき、色を変えない。
  * 計算は src/lut/builder.ts の applyLook の順に行う。
@@ -33,6 +76,18 @@ export interface LookParams {
   shoulder: number;
   /** 暗部を持ち上げる。黒の一点ではなく、暗い所全体を明るくする（fade との違い）。0〜1 */
   shadowLift: number;
+  /**
+   * フィルムのようなS字の階調。中間の明暗の差を強め、黒と白の近くはなだらかに寝かせる。
+   * フィルムやカメラの階調と同じく、RGBのそれぞれに当てる（中間の色は少し濃くなる）。0〜1
+   */
+  tone: number;
+  /**
+   * ハイライトのロールオフ。白に近づく明るい色を、色相を保ったまま白へ寄せ、真っ白を少し下げる。
+   * 夕焼けの空などが、黄色や水色のまま切れて平らになるのを防ぐ。0〜1
+   */
+  rolloff: number;
+  /** 色相の帯ごとの色づくり */
+  colorBands: ColorBands;
 }
 
 export const neutralLook: LookParams = {
@@ -46,6 +101,9 @@ export const neutralLook: LookParams = {
   fade: 0,
   shoulder: 0,
   shadowLift: 0,
+  tone: 0,
+  rolloff: 0,
+  colorBands: neutralColorBands,
 };
 
 /** 値の範囲。画面の調整と、読み込んだ値の検査に使う */
@@ -59,6 +117,11 @@ export const lookRanges = {
   shoulder: [0, 1],
   shadowLift: [0, 1],
   toneAmount: [0, 1],
+  tone: [0, 1],
+  rolloff: [0, 1],
+  bandHue: [-30, 30],
+  bandSat: [-1, 1],
+  bandLight: [-1, 1],
 } as const;
 
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
@@ -68,6 +131,22 @@ const SHOULDER_FROM = 0.5;
 const SHOULDER_MAX = 0.15;
 /** shadowLift が1のとき、黒をどれだけ持ち上げるか（明るくなるほど効きが弱まる） */
 const SHADOW_LIFT_MAX = 0.1;
+/** S字の階調の支点（sRGB の見た目の値）。これより暗い所は暗く、明るい所は明るくなる */
+const TONE_PIVOT = 0.5;
+/** tone が1のとき、支点での傾き。黒と白の近くでは、傾きが0に向かって寝る */
+const TONE_SLOPE_MAX = 1.6;
+/** ハイライトのロールオフを始める明るさ（見た目の値の輝度）。鮮やかで明るい黄色（およそ0.8）は、ほぼ淡くしない */
+const ROLLOFF_FROM = 0.8;
+/** rolloff が1のとき、真っ白の手前の色を、どれだけ白に寄せるか */
+const ROLLOFF_BLEACH = 0.6;
+/** rolloff が1のとき、真っ白をどれだけ下げるか（紙の白） */
+const ROLLOFF_WHITE = 0.04;
+/** 色相の帯の重みが0になる、真ん中からの角度 */
+const BAND_WIDTH_DEG = 60;
+/** light が1のとき、鮮やかな色の明るさ（OKLab の L）をどれだけ動かすか */
+const BAND_LIGHT_MAX = 0.08;
+/** この彩度（OKLab の C）より鮮やかな色で、light が満額効く */
+const BAND_LIGHT_CHROMA = 0.1;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp01((x - edge0) / (edge1 - edge0));
@@ -101,6 +180,130 @@ function hueDirection(hue: number): Rgb {
   return [rgb[0] - mean, rgb[1] - mean, rgb[2] - mean];
 }
 
+type Vec3 = [number, number, number];
+
+/** リニアな sRGB を OKLab に */
+function linearToOklab([r, g, b]: Rgb): Vec3 {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+/** OKLab をリニアな sRGB に（範囲の外の値も、そのまま返す） */
+function oklabToLinear([L, a, b]: Rgb): Vec3 {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+
+function inGamut(c: Rgb): boolean {
+  const e = 1e-6;
+  return c[0] >= -e && c[0] <= 1 + e && c[1] >= -e && c[1] <= 1 + e && c[2] >= -e && c[2] <= 1 + e;
+}
+
+/**
+ * OKLab の色を、sRGB に収めて、見た目の値（0〜1）で返す。
+ * 収まらないときは、明るさと色相を保ったまま、鮮やかさだけを下げる（色ごとに切ると、色相がずれるため）
+ */
+function oklabToEncoded(lab: Rgb): Vec3 {
+  const L = Math.min(Math.max(lab[0], 0), 1);
+  let lin = oklabToLinear([L, lab[1], lab[2]]);
+  if (!inGamut(lin)) {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 8; i++) {
+      const k = (lo + hi) / 2;
+      if (inGamut(oklabToLinear([L, lab[1] * k, lab[2] * k]))) lo = k;
+      else hi = k;
+    }
+    lin = oklabToLinear([L, lab[1] * lo, lab[2] * lo]);
+  }
+  return [clamp01(toEncoded(lin[0])), clamp01(toEncoded(lin[1])), clamp01(toEncoded(lin[2]))];
+}
+
+/**
+ * S字の階調（0と1は動かさずに曲げる）。
+ * 支点 TONE_PIVOT より暗い側は (x/p)^a、明るい側は 1 − (1 − p)((1 − x)/(1 − p))^a。支点での傾きは a
+ */
+export function toneCurve(x: number, amount: number): number {
+  if (amount <= 0) return x;
+  const a = 1 + (TONE_SLOPE_MAX - 1) * Math.min(amount, 1);
+  const p = TONE_PIVOT;
+  const v = Math.min(Math.max(x, 0), 1);
+  return v < p ? p * (v / p) ** a : 1 - (1 - p) * ((1 - v) / (1 - p)) ** a;
+}
+
+const bandCenters = colorBandNames.map((name) => colorBandHues[name]);
+
+function hasBands(bands: ColorBands): boolean {
+  return colorBandNames.some((n) => bands[n].hue !== 0 || bands[n].sat !== 0 || bands[n].light !== 0);
+}
+
+/**
+ * 色相の帯ごとの調整を、OKLab の色に当てる。
+ * 帯の重みは、真ん中からの角度が BAND_WIDTH_DEG で0になる cos²。合計が1になるように割り、隣の帯となめらかにつなぐ
+ * （LUTの格子点ごとに呼ぶので、配列を作らずに足し合わせる）
+ */
+function applyBands(lab: Rgb, bands: ColorBands): Vec3 {
+  const [L, a, b] = lab;
+  const chroma = Math.hypot(a, b);
+  if (chroma < 1e-6) return [L, a, b];
+  const h = (Math.atan2(b, a) * 180) / Math.PI;
+  let sum = 0;
+  let dh = 0;
+  let ds = 0;
+  let dl = 0;
+  for (let i = 0; i < bandCenters.length; i++) {
+    const d = Math.abs(((((h - bandCenters[i]) % 360) + 540) % 360) - 180);
+    if (d >= BAND_WIDTH_DEG) continue;
+    const c = Math.cos((Math.PI / 2) * (d / BAND_WIDTH_DEG));
+    const w = c * c;
+    const band = bands[colorBandNames[i]];
+    sum += w;
+    dh += w * band.hue;
+    ds += w * band.sat;
+    dl += w * band.light;
+  }
+  if (sum > 0) {
+    dh /= sum;
+    ds /= sum;
+    dl /= sum;
+  }
+  const h2 = ((h + dh) * Math.PI) / 180;
+  const c2 = chroma * Math.max(0, 1 + ds);
+  const L2 = L + dl * BAND_LIGHT_MAX * Math.min(1, chroma / BAND_LIGHT_CHROMA);
+  return [L2, c2 * Math.cos(h2), c2 * Math.sin(h2)];
+}
+
+/** 色相の帯の調整を、OKLab で当てる */
+function applyBandsEncoded(c: Rgb, bands: ColorBands): Vec3 {
+  const lab = linearToOklab([toLinear(c[0]), toLinear(c[1]), toLinear(c[2])]);
+  return oklabToEncoded(applyBands(lab, bands));
+}
+
+/**
+ * ハイライトのロールオフ。輝度が ROLLOFF_FROM を越えたら、
+ * 色を、最も明るい色の値の白へ寄せ（色相は変えずに淡くする）、真っ白を少し下げる
+ */
+function applyRolloff(c: Rgb, amount: number): Vec3 {
+  const w = smoothstep(ROLLOFF_FROM, 1, luma(c)) * amount;
+  if (w <= 0) return [c[0], c[1], c[2]];
+  const m = Math.max(c[0], c[1], c[2]);
+  const bleach = w * ROLLOFF_BLEACH;
+  const scale = 1 - ROLLOFF_WHITE * w * w;
+  return c.map((v) => clamp01((v + (m - v) * bleach) * scale)) as Vec3;
+}
+
 /**
  * 1色に調整を当てる。入力と出力は、sRGBの値（0〜1）。
  * 露出と色温度は光の量として（線形で）、それ以外は見た目の値のまま計算する。
@@ -126,10 +329,26 @@ export function applyLook(params: LookParams, input: Rgb): [number, number, numb
     return clamp01(lifted - params.shoulder * SHOULDER_MAX * shoulderWeight);
   }) as [number, number, number];
 
+  // 2.7 S字の階調（RGBのそれぞれに）
+  if (params.tone > 0) {
+    c = c.map((v) => toneCurve(v, params.tone)) as [number, number, number];
+  }
+
+  // 2.8 色相の帯ごとの色づくり（OKLab で、明るさ・鮮やかさ・色相を分けて当てる）
+  const bands = params.colorBands ?? neutralColorBands;
+  if (hasBands(bands)) {
+    c = applyBandsEncoded(c, bands);
+  }
+
   // 3. 彩度（明るさを保ったまま、灰色との距離を変える）
   const y = luma(c);
   const s = 1 + params.saturation;
   c = c.map((v) => clamp01(y + (v - y) * s)) as [number, number, number];
+
+  // 3.5 ハイライトのロールオフ（白に近い明るい色を、色相を保ったまま白へ）
+  if (params.rolloff > 0) {
+    c = applyRolloff(c, params.rolloff);
+  }
 
   // 4. 暗部と明部の色（明るさの偏りのない向きに足すので、明るさはほぼ変わらない）
   const y2 = luma(c);

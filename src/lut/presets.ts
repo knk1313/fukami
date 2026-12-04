@@ -1,4 +1,4 @@
-import { neutralLook, type LookParams } from "./builder";
+import { neutralColorBands, neutralLook, type LookParams } from "./builder";
 
 import { MAX_COC_RATIO } from "../render/lookShader";
 import { type CropKind } from "./crop";
@@ -51,10 +51,10 @@ export function blurAmountFor(lens: LensSpec): number {
   return Math.min(1, radiusRatio / MAX_COC_RATIO);
 }
 
-/** 最初から入れておくフィルター。実在のカメラの写りを目安にした、自分で作るときの出発点にもなる */
+/** 最初から入れておくフィルター。実在のカメラや、カメラの種類の写りを目安にした、自分で作るときの出発点にもなる */
 export interface LookPreset {
   id: string;
-  /** カメラの名前。英語のまま出す */
+  /** カメラの名前か、カメラの種類の名前。英語のまま出す */
   name: string;
   description: string;
   lens: LensSpec;
@@ -68,7 +68,30 @@ export const lookPresets: readonly LookPreset[] = [
     name: "Leica M6",
     description: "旅行・街スナップ向け。全体のコントラストは低め、暗部を持ち上げ、ハイライトにうっすら光のにじみを足す",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
-    params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03 },
+    params: { ...neutralLook, temperature: 0.05, contrast: -0.15, saturation: -0.05, shadowLift: 0.7, fade: 0.03, rolloff: 0.5 },
     effects: { ...neutralEffects, crop: "3:2", glow: 0.5, grain: 0.4 },
+  },
+  {
+    id: "rangefinder",
+    name: "Rangefinder",
+    description:
+      "デジタルのレンジファインダー機を目安にした写り。中間の明暗をはっきりさせて黒を深くし、白はなだらかに飛ばす。赤と空は深く、緑は落ち着かせ、肌は明るく保つ",
+    lens: { lens: "50mm f/1.4", focalMm: 50, fNumber: 1.4 },
+    params: {
+      ...neutralLook,
+      temperature: 0.03,
+      tone: 0.5,
+      rolloff: 0.7,
+      colorBands: {
+        ...neutralColorBands,
+        red: { hue: -4, sat: 0.05, light: -0.25 },
+        orange: { hue: 0, sat: -0.05, light: 0.05 },
+        yellow: { hue: -6, sat: -0.15, light: 0 },
+        green: { hue: 8, sat: -0.2, light: -0.25 },
+        aqua: { hue: 0, sat: 0.05, light: -0.1 },
+        blue: { hue: -4, sat: 0.05, light: -0.2 },
+      },
+    },
+    effects: { ...neutralEffects, crop: "3:2", vignette: 0.35, clarity: 0.25 },
   },
 ];
