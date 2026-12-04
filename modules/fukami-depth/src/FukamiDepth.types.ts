@@ -71,11 +71,6 @@ export interface CameraReadyEvent {
   device: string;
   /** 撮る深度の形式と大きさ（例：DepthFloat16 768×576）。深度なしのときはない */
   depthFormat?: string;
-  /**
-   * シャッター音を消せるか。iOS 18 以降で、iOS が許す端末と地域だけ true。
-   * 日本や韓国などの、決まりで鳴らす必要がある所では false
-   */
-  shutterSoundSuppressionSupported: boolean;
   /** 撮る前に変えられる範囲（docs/capture.md） */
   controls: CameraControlRanges;
   /**
@@ -91,8 +86,6 @@ export interface CameraErrorEvent {
 
 export interface DepthCameraViewProps {
   style?: StyleProp<ViewStyle>;
-  /** シャッター音を鳴らすか。false でも、消せない端末では鳴る（CameraReadyEvent の shutterSoundSuppressionSupported） */
-  shutterSoundEnabled: boolean;
   onCameraReady?: (event: { nativeEvent: CameraReadyEvent }) => void;
   onCameraError?: (event: { nativeEvent: CameraErrorEvent }) => void;
   /** 手動の露出。null なら端末に任せる */

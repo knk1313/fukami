@@ -1,8 +1,10 @@
 import { buildLut, lookPresets, lutToTexture, MAX_TEXTURE_LUT_SIZE, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
 import {
   cocRadius,
+  cropRect,
   depthScaleFor,
   depthUnit,
+  GRAIN_SIZE_RATIO,
   HIGHLIGHT_GAIN,
   highlightBoost,
   lookUniforms,
@@ -54,7 +56,7 @@ describe("lutToTexture", () => {
   });
 
   it("細かすぎるLUTは、GPUで読める大きさに読み直す", () => {
-    const lut = buildLut(lookPresets[1].params, 80);
+    const lut = buildLut(lookPresets[0].params, 80);
     const tex = lutToTexture(lut);
     expect(tex.size).toBe(MAX_TEXTURE_LUT_SIZE);
     expect(tex.width).toBe(MAX_TEXTURE_LUT_SIZE * MAX_TEXTURE_LUT_SIZE);
@@ -89,11 +91,12 @@ describe("lutToTexture", () => {
 });
 
 describe("lookShader", () => {
-  const frame = { longSide: 4000, depthScale: { scale: 0.9, offset: 0.05 } };
+  const frame = { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 0.9, offset: 0.05 } };
+  const effectsOff = { vignette: 0, clarity: 0, glow: 0, grain: 0, crop: null } as const;
 
   it("uniform を宣言の順に並べる", () => {
     const values = lookUniforms(
-      { lutSize: 33, lutStrength: 0.5, hasDepth: true, focusDepth: 0.7, focusRange: 0.1, blurAmount: 0.5 },
+      { lutSize: 33, lutStrength: 0.5, hasDepth: true, focusDepth: 0.7, focusRange: 0.1, blurAmount: 0.5, ...effectsOff },
       frame,
     );
     // 錯乱円の上限は 0.5 × 0.03 × 4000 = 60px、視差の差 0.5 で上限に届く
@@ -101,7 +104,34 @@ describe("lookShader", () => {
     expect(values[5]).toBeCloseTo(120, 6);
     expect(values[6]).toBeCloseTo(60, 6);
     expect(values[7]).toBeGreaterThan(0);
-    expect(values.slice(8)).toEqual([0.9, 0.05]);
+    expect(values.slice(8, 10)).toEqual([0.9, 0.05]);
+    // 効果を切ると、効果の値は0。粒の大きさと、画面の真ん中と大きさ（周辺減光に使う）は、写真から決まる
+    expect(values.slice(10, 14)).toEqual([0, 0, 0, 0]);
+    expect(values[14]).toBeCloseTo(4000 * GRAIN_SIZE_RATIO, 6);
+    expect(values.slice(15)).toEqual([2000, 1500, 2500]);
+    expect(values).toHaveLength(18);
+  });
+
+  it("3:2の切り出しでは、写真の向きに合わせて、真ん中から切る", () => {
+    expect(cropRect(4032, 3024, "3:2")).toEqual({ x: 0, y: 168, width: 4032, height: 2688 });
+    expect(cropRect(3024, 4032, "3:2")).toEqual({ x: 168, y: 0, width: 2688, height: 4032 });
+    // 3:2より細長い写真は、長い辺を切り縮める
+    expect(cropRect(4000, 1000, "3:2")).toEqual({ x: 1250, y: 0, width: 1500, height: 1000 });
+  });
+
+  it("正方形の切り出しでは、短い辺に合わせて真ん中から切る", () => {
+    expect(cropRect(4000, 3000, "square")).toEqual({ x: 500, y: 0, width: 3000, height: 3000 });
+    expect(cropRect(3000, 4000, "square")).toEqual({ x: 0, y: 500, width: 3000, height: 3000 });
+    expect(cropRect(4000, 3000, null)).toEqual({ x: 0, y: 0, width: 4000, height: 3000 });
+  });
+
+  it("切り出すと、周辺減光の真ん中と半径は、切り出した四角のものになる", () => {
+    const values = lookUniforms(
+      { lutSize: 33, lutStrength: 1, hasDepth: false, focusDepth: 0, focusRange: 0, blurAmount: 0, ...effectsOff, vignette: 1, crop: "square" },
+      frame,
+    );
+    expect(values[10]).toBe(1);
+    expect(values.slice(15)).toEqual([2000, 1500, Math.hypot(3000, 3000) / 2]);
   });
 
   it("ピントの幅の中はぼかさず、離れるほど連続して大きくぼかす", () => {
