@@ -1,0 +1,191 @@
+name: 写りの見比べ
+
+# 写り（LUT・効果・シェーダー）にかかわる PR で、見本の写真に None・Film・Classic・Mono を当てた画像を作り、
+# PR の説明のスクリーンショットの欄に並べる。いつもの CI（ci.yml）とは別にして、写りにかかわる PR のときだけ流す。
+# ほかの PR で見たいときは、Actions の画面から PR の番号を入れて手で流す。
+# アプリは動かさず、アプリと同じコードを Node で動かす（scripts/compare/compare.cjs）。
+# PR の元のブランチ（変える前）と PR（変えた後）の両方を描いて並べる。
+on:
+  pull_request:
+    paths:
+      - "src/lut/**"
+      - "src/render/**"
+      - "scripts/compare/**"
+      - ".github/workflows/look-compare.yml"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 見比べる PR の番号
+        required: true
+        type: number
+
+# 画像を置くブランチ（look-compare）への push と、PR の説明の書き換えに使う
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    # フォークの PR と Dependabot には書き込みの権限がないので動かさない（手で流したときは、次の手順で確かめる）
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      # runner の context は、ジョブの env では使えないので、ここで置き場所を決める
+      - name: 作業の置き場所を決める
+        run: |
+          echo "TOOLS=${RUNNER_TEMP}/tools" >> "$GITHUB_ENV"
+          echo "WORK=${RUNNER_TEMP}/compare" >> "$GITHUB_ENV"
+          echo "CANVASKIT_DIR=${RUNNER_TEMP}/tools" >> "$GITHUB_ENV"
+      # 手で流したときも同じように動くように、PR のブランチと、元のブランチのコミットを API から読む
+      - name: PR を調べる
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" > "$RUNNER_TEMP/pr.json"
+          if [ "$(jq -r .head.repo.full_name "$RUNNER_TEMP/pr.json")" != "$GITHUB_REPOSITORY" ]; then
+            echo "フォークの PR は見比べられません" >&2
+            exit 1
+          fi
+          {
+            echo "number=${PR}"
+            echo "head_ref=$(jq -r .head.ref "$RUNNER_TEMP/pr.json")"
+            echo "head_sha=$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
+            echo "base_sha=$(jq -r .base.sha "$RUNNER_TEMP/pr.json")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pr.outputs.head_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      # 非公開の mobile-foundation が要る npm ci はせず、描くのに要る2つだけを入れる（版は package-lock.json と同じ）
+      - name: TypeScript と CanvasKit を入れる
+        run: npm install --prefix "$TOOLS" --no-save --no-audit --no-fund typescript@6.0.3 canvaskit-wasm@0.41.0
+      # 見本の写真がリポジトリになければ、photos.json の出典から取ってくる（PR のブランチには足さない。
+      # 足すと、その push で PR のワークフローが動き直し、描いている途中のこのワークフローが止まるため）
+      - name: 見本の写真をそろえる
+        run: node scripts/compare/compare.cjs prepare scripts/compare/photos.json scripts/compare/photos
+      - name: 変える前と後の写りのコードを JavaScript にする
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+        run: |
+          compile() {
+            "$TOOLS/node_modules/.bin/tsc" --ignoreConfig --noCheck --skipLibCheck --target es2022 \
+              --module nodenext --moduleResolution nodenext --rootDir "$1/src" --outDir "$2" \
+              "$1/src/lut/presets.ts" "$1/src/lut/texture.ts" "$1/src/lut/builder.ts" "$1/src/render/lookShader.ts"
+          }
+          # 変える前は、PR が枝分かれした所にする（元のブランチの先には、この PR と関係ない変更が入っていることがある）
+          git worktree add -q "$WORK/base" "$(git merge-base "$BASE_SHA" HEAD)"
+          compile "$WORK/base" "$WORK/js-before"
+          compile "$PWD" "$WORK/js-after"
+      # ぼけを CPU で描くので時間がかかる。変える前と後を、別々のプロセスで同時に描く
+      - name: 見本の写真に写りを当てる
+        run: |
+          node scripts/compare/compare.cjs render "$WORK/js-before" scripts/compare/photos scripts/compare/photos.json "$WORK/out/before" &
+          before=$!
+          node scripts/compare/compare.cjs render "$WORK/js-after" scripts/compare/photos scripts/compare/photos.json "$WORK/out/after" &
+          after=$!
+          wait "$before"
+          wait "$after"
+      # 画像は、コードと混ざらないように、別の履歴のブランチ（look-compare）の pr-番号/ に置く。前の画像は消す
+      - name: 画像を look-compare ブランチに置く
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          DIR="pr-${PR}/${SHA::7}"
+          mkdir -p "$WORK/branch" && cd "$WORK/branch"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          pushed=0
+          for attempt in 1 2 3; do
+            if git fetch -q --depth=1 origin look-compare; then
+              git checkout -q -B look-compare FETCH_HEAD
+            else
+              # まだブランチがないときは、別の履歴で作り直す（前の試しで作ったものは捨てる）
+              git checkout -q --detach 2>/dev/null || true
+              git branch -q -D look-compare 2>/dev/null || true
+              git checkout -q --orphan look-compare
+            fi
+            rm -rf "pr-${PR}"
+            mkdir -p "$DIR"
+            cp -R "$WORK/out/before" "$WORK/out/after" "$DIR/"
+            git add -A "pr-${PR}"
+            git commit -qm "PR #${PR} の写りの見比べ (${SHA::7})" || { pushed=1; break; }
+            if git push -q origin look-compare; then pushed=1; break; fi
+            sleep $((attempt * 5))
+          done
+          if [ "$pushed" != 1 ]; then
+            echo "look-compare ブランチに push できませんでした" >&2
+            exit 1
+          fi
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+      # PR の説明の、スクリーンショットの欄の印（look-compare:start と end）の間を、画像の表に書き換える。
+      # 印がなければ、PR にコメントする（前のコメントがあれば書き換える）
+      - name: PR に画像を並べる
+        uses: actions/github-script@v9
+        env:
+          DIR: ${{ steps.publish.outputs.dir }}
+          PR: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const start = "<!-- look-compare:start -->";
+            const end = "<!-- look-compare:end -->";
+            const marker = "<!-- fukami-look-compare -->";
+            const work = process.env.WORK;
+            const { owner, repo } = context.repo;
+            const pull_number = Number(process.env.PR);
+            const base = `https://raw.githubusercontent.com/${owner}/${repo}/look-compare/${process.env.DIR}`;
+            const photos = JSON.parse(fs.readFileSync("scripts/compare/photos.json", "utf8"));
+            const read = (side) => JSON.parse(fs.readFileSync(path.join(work, "out", side, "manifest.json"), "utf8"));
+            const before = read("before");
+            const after = read("after");
+            const cell = (side, photo, look) => `<img src="${base}/${side}/${photo}-${look.id}.jpg" width="200" alt="${look.name}">`;
+            // 列は変えた後の写りの順。変える前は id で合わせ、変える前になかった写りは空ける
+            const row = (label, side, manifest, photo) =>
+              `| ${label} | ${after.looks.map((l) => (manifest.looks.some((m) => m.id === l.id) ? cell(side, photo, l) : "（なし）")).join(" | ")} |`;
+            const lines = [];
+            for (const photo of photos) {
+              lines.push(`| | ${after.looks.map((l) => l.name).join(" | ")} |`);
+              lines.push(`|---|${after.looks.map(() => "---").join("|")}|`);
+              lines.push(row("変える前", "before", before, photo.id));
+              lines.push(row("変えた後", "after", after, photo.id));
+              lines.push("", `写真：[${photo.title}](${photo.page})（${photo.author}、${photo.license}）`, "");
+            }
+            lines.push(
+              "アプリと同じ LUT とシェーダーを、CanvasKit（Skia の WebAssembly 版）で描いています。写真は 4:3 に切ってから当てます。",
+              "見本の写真には深度がないので、上ほど遠く下ほど近い作り物の深度を当て、下から4分の1の高さにピントを合わせています。None は色を当てず、ぼけだけです。",
+              "変える前の列の名前は、変えた後の名前で出しています。",
+            );
+            const table = lines.join("\n");
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+            const body = pr.body ?? "";
+            const from = body.indexOf(start);
+            const to = body.indexOf(end);
+            if (from !== -1 && to > from) {
+              const next = `${body.slice(0, from + start.length)}\n${table}\n${body.slice(to)}`;
+              await github.rest.pulls.update({ owner, repo, pull_number, body: next });
+              return;
+            }
+            const comment = `${marker}\n## 写りの見比べ\n\n${table}`;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pull_number });
+            const mine = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(marker));
+            if (mine) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body: comment });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pull_number, body: comment });
+            }

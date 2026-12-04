@@ -1,5 +1,8 @@
 import { buildLut, lookPresets, lutToTexture, MAX_TEXTURE_LUT_SIZE, neutralLook, parseCube, sampleLut, type LutTexture } from "../src/lut";
 import {
+  BOKEH_CENTER_FALLOFF,
+  BOKEH_RIM_GAIN,
+  bokehWeight,
   cocRadius,
   cropRect,
   depthScaleFor,
@@ -93,7 +96,7 @@ describe("lutToTexture", () => {
 
 describe("lookShader", () => {
   const frame = { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 0.9, offset: 0.05 } };
-  const effectsOff = { vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0, crop: null } as const;
+  const effectsOff = { vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0, bokehRim: 0, crop: null } as const;
 
   it("uniform を宣言の順に並べる", () => {
     const values = lookUniforms(
@@ -110,8 +113,8 @@ describe("lookShader", () => {
     expect(values.slice(10, 14)).toEqual([0, 0, 0, 0]);
     expect(values[14]).toBeCloseTo(4000 * GRAIN_SIZE_RATIO, 6);
     expect(values.slice(15, 18)).toEqual([2000, 1500, 2500]);
-    expect(values.slice(18)).toEqual([0, 0]);
-    expect(values).toHaveLength(20);
+    expect(values.slice(18)).toEqual([0, 0, 0]);
+    expect(values).toHaveLength(21);
   });
 
   it("3:2の切り出しでは、写真の向きに合わせて、真ん中から切る", () => {
@@ -199,13 +202,13 @@ describe("玉ぼけの明るさ（highlightBoost）", () => {
 
 describe("effectUniforms", () => {
   it("フィルターの強さで、切り出し以外の効果をまとめて弱める", () => {
-    const effects = { crop: "3:2" as const, vignette: 0.4, clarity: 0.2, glow: 0.5, grain: 0.3, catsEye: 0.6, microContrast: 0.5 };
+    const effects = { crop: "3:2" as const, vignette: 0.4, clarity: 0.2, glow: 0.5, grain: 0.3, catsEye: 0.6, microContrast: 0.5, bokehRim: -0.4 };
     const half = effectUniforms(effects, 0.5);
-    expect(half).toEqual({ crop: "3:2", vignette: 0.2, clarity: 0.1, glow: 0.25, grain: 0.15, catsEye: 0.3, microContrast: 0.25 });
+    expect(half).toEqual({ crop: "3:2", vignette: 0.2, clarity: 0.1, glow: 0.25, grain: 0.15, catsEye: 0.3, microContrast: 0.25, bokehRim: -0.2 });
     expect(effectUniforms(effects, 0).crop).toBe("3:2");
   });
 
-  it("口径食と微細なコントラストを、uniform の最後に並べる", () => {
+  it("口径食、微細なコントラスト、玉ぼけのむらを、uniform の最後に並べる", () => {
     const values = lookUniforms(
       {
         lutSize: 33,
@@ -214,10 +217,35 @@ describe("effectUniforms", () => {
         focusDepth: 0.5,
         focusRange: 0.1,
         blurAmount: 0.4,
-        ...effectUniforms({ crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0.7, microContrast: 0.5 }, 1),
+        ...effectUniforms({ crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0.7, microContrast: 0.5, bokehRim: 0.6 }, 1),
       },
       { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 1, offset: 0 } },
     );
-    expect(values.slice(18)).toEqual([0.7, 0.5]);
+    expect(values.slice(18)).toEqual([0.7, 0.5, 0.6]);
+  });
+});
+
+describe("bokehWeight", () => {
+  it("0 なら、むらのない円", () => {
+    for (const rho of [0, 0.5, 1]) {
+      expect(bokehWeight(rho, 0, true)).toBe(1);
+      expect(bokehWeight(rho, 0, false)).toBe(1);
+    }
+  });
+
+  it("Sonnar 型（負）：奥のぼけは縁がやわらかく、手前のぼけは縁が明るい", () => {
+    expect(bokehWeight(1, -0.5, true)).toBeCloseTo(1 - 0.5 * BOKEH_CENTER_FALLOFF, 6);
+    expect(bokehWeight(0, -0.5, true)).toBe(1);
+    expect(bokehWeight(1, -0.5, false)).toBeCloseTo(1 + 0.5 * BOKEH_RIM_GAIN, 6);
+    expect(bokehWeight(0.5, -0.5, false)).toBe(1);
+  });
+
+  it("バブルボケ（正）：奥のぼけは縁が明るく、手前のぼけは縁がやわらか", () => {
+    expect(bokehWeight(1, 0.6, true)).toBeCloseTo(1 + 0.6 * BOKEH_RIM_GAIN, 6);
+    expect(bokehWeight(1, 0.6, false)).toBeCloseTo(1 - 0.6 * BOKEH_CENTER_FALLOFF, 6);
+  });
+
+  it("重みは負にならない", () => {
+    expect(bokehWeight(1, -1, true)).toBeGreaterThan(0);
   });
 });

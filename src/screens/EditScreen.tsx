@@ -325,7 +325,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   const [initialLookApplied, setInitialLookApplied] = useState(false);
   if (!initialLookApplied) {
     setInitialLookApplied(true);
-    // 撮る画面で何も選んでいなかった（ファインダーに何も当てていなかった）ときは、「iPhone」（フィルターなし）で始める
+    // 撮る画面で何も選んでいなかった（ファインダーに何も当てていなかった）ときは、「None」（フィルターなし）で始める
     choosePreset(initialLookId ?? NO_LOOK_ID);
   }
 
