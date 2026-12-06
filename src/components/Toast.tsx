@@ -1,10 +1,10 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Animated, Image, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 
 export type ToastTone = "success" | "info" | "danger";
 

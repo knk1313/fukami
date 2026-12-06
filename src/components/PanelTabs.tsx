@@ -1,10 +1,10 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { useEffect, useState } from "react";
 import { Animated, Pressable, View } from "react-native";
 
 import { springConfig } from "../features/motion";
 
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 
 export interface PanelTab<T extends string> {
   value: T;
@@ -20,7 +20,7 @@ export interface PanelTabsProps<T extends string> {
 }
 
 /**
- * 調整の面を切り替えるタブ。並びは plain-ui の Tabs、見た目はセグメントコントロールの丸い形にした fukami の部品（docs/ui.md）。
+ * 調整の面を切り替えるタブ。見た目はセグメントコントロールの丸い形にした fukami の部品（docs/ui.md）。
  * 選んでいるタブは面と文字の色で示し、文字の太さと余白は変えない。高さは44px。
  */
 export function PanelTabs<T extends string>({ tabs, value, onChange, accessibilityLabel }: PanelTabsProps<T>) {

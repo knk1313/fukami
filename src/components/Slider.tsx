@@ -1,4 +1,3 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { useRef, useState } from "react";
 import {
   type AccessibilityActionEvent,
@@ -8,6 +7,7 @@ import {
 } from "react-native";
 
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 import { filledSpan, fractionOf, snapValue, valueFromPosition } from "./sliderMath";
 
 export interface SliderProps {
@@ -27,7 +27,7 @@ export interface SliderProps {
 }
 
 /**
- * 動かしながら写りを見て決める値のスライダー。plain-ui の Slider（docs/components/slider.md）を React Native に直したもの。
+ * 動かしながら写りを見て決める値のスライダー。iOS の標準のスライダーに寄せた fukami の部品（docs/ui.md）。
  * つまみの見た目は20pxの円、押せる範囲は高さ44px。今の値は溝の右に単位を付けて出す。
  * 縦に並べて縦にスクロールする面に置くので、横に動かしたときだけ値を変え、縦の動きはスクロールに渡す。
  * 触って離しただけのときは、触った所の値にする。

@@ -1,10 +1,10 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { Canvas, Path } from "@shopify/react-native-skia";
 import { type ComponentRef, useRef, useState } from "react";
 import { Animated, Modal, Pressable, StyleSheet, useWindowDimensions } from "react-native";
 
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 import { GlassSurface } from "./GlassSurface";
 
 /** プルダウンの選択肢 */

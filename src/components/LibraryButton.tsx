@@ -1,9 +1,9 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { useState } from "react";
 import { ActivityIndicator, Animated, Image, Pressable, View } from "react-native";
 
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 
 export interface LibraryButtonProps {
   /** ライブラリのいちばん新しい写真。読めないときは null で、「写真」と出す */

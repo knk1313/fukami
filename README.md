@@ -2,8 +2,6 @@
 
 スマホで撮った写真を、フィルムや特定のカメラの写りに近づけるカメラアプリです。端末が取る深度（被写体までの距離）でぼけ方を再現し、自分で作ったLUT（色の変換表）を写真に当てます。
 
-3本の自作アプリで共通の決まりと部品は、[knk1313/mobile-foundation](https://github.com/knk1313/mobile-foundation)にあります。
-
 ## 今できること
 
 試作の段階です。iPhoneで深度つきの写真を撮るか、写真のライブラリから選ぶと、次の2つを当てて保存できます。
@@ -17,14 +15,14 @@ Androidは、写真を選んで色を変えるところまでです。深度の�
 
 ## 動かし方
 
-Node.jsの版は`.nvmrc`に合わせます。依存の`@knk1313/mobile-foundation`は非公開のリポジトリにあるため、GitHubにログインしたgitで入れます。
+Node.jsの版は`.nvmrc`に合わせます。
 
 ```sh
 npm install
 npm run ios
 ```
 
-深度はシミュレーターでは取れないので、iPhoneの実機で動かします。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。配り方の方針は、mobile-foundationの`docs/distribution.md`に従います。
+深度はシミュレーターでは取れないので、iPhoneの実機で動かします。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。
 
 コマンドの一覧は[AGENTS.md](AGENTS.md)にあります。
 
@@ -39,6 +37,6 @@ npm run ios
 | `src/components/` | fukamiだけの部品（スライダー、シャッターなど） |
 | `test/` | LUTとシェーダーの計算のテスト |
 | `scripts/compare/` | 見本の写真に写りを当てて見比べる画像を作るスクリプトと、見本の写真 |
-| `docs/` | 画面の決まりのうちfukamiで変えた所と、試作で確かめたこと |
+| `docs/` | 画面の決まりと、試作で確かめたこと |
 
-CIは、非公開のmobile-foundationを読むために、Secretsの`MOBILE_FOUNDATION_TOKEN`を使います。作り方はmobile-foundationの`docs/install.md`の「アプリのCI」にあります。写り（`src/lut/`・`src/render/`）にかかわるPRでは、`.github/workflows/look-compare.yml`が見本の写真にNone・Film・Classic・Monoを当て、変える前と後をPRの説明のスクリーンショットの欄に並べます（いつものCIとは別のワークフローで、写りにかかわるPRのときだけ流れます）。
+写り（`src/lut/`・`src/render/`）にかかわるPRでは、`.github/workflows/look-compare.yml`が見本の写真にNone・Film・Classic・Monoを当て、変える前と後をPRの説明のスクリーンショットの欄に並べます（いつものCIとは別のワークフローで、写りにかかわるPRのときだけ流れます）。

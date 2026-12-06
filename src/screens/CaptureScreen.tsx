@@ -1,4 +1,3 @@
-import { EmptyState } from "@knk1313/mobile-foundation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -16,6 +15,7 @@ import { GridGuide } from "../components/GridGuide";
 import { LibraryButton } from "../components/LibraryButton";
 import { PullDownMenu } from "../components/PullDownMenu";
 import { Shutter } from "../components/Shutter";
+import { Text } from "../components/Text";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { cameraChoices } from "../features/cameraChoices";
 import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
@@ -265,10 +265,14 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
             />
           ) : (
             <View style={[styles.fill, styles.center]}>
-              <EmptyState
-                title="この端末では、まだ撮れません"
-                description="Android の撮影と深度の取得は、これから作ります。ライブラリの写真に色の変換を当てられます。"
-              />
+              <View style={{ alignItems: "center", gap: theme.spacing.s, paddingVertical: theme.spacing.ll, paddingHorizontal: theme.spacing.m }}>
+                <Text variant="body" style={{ fontWeight: theme.fontWeight.medium, textAlign: "center" }}>
+                  この端末では、まだ撮れません
+                </Text>
+                <Text tone="muted" style={{ textAlign: "center" }}>
+                  Android の撮影と深度の取得は、これから作ります。ライブラリの写真に色の変換を当てられます。
+                </Text>
+              </View>
             </View>
           )}
           {hasCamera && gridOn ? <GridGuide /> : null}
