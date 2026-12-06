@@ -15,7 +15,7 @@
 
 | 目的 | コマンド |
 | --- | --- |
-| 依存のインストール | `npm install`（非公開の`mobile-foundation`を読むため、GitHubにログイン済みのgitが要る） |
+| 依存のインストール | `npm install` |
 | 型の検査 | `npm run typecheck` |
 | lint | `npm run lint` |
 | テスト | `npm test` |

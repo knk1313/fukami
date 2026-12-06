@@ -1,16 +1,18 @@
-import { Button, Spinner, Stack, Text } from "@knk1313/mobile-foundation";
 import { Canvas, Image as SkiaImage, type SkImage } from "@shopify/react-native-skia";
 import { type ComponentRef, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Animated, Image, type LayoutChangeEvent, PixelRatio, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
+import { Button } from "../components/Button";
 import { PanelTabs } from "../components/PanelTabs";
 import { Slider } from "../components/Slider";
+import { Spinner } from "../components/Spinner";
 import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
 import { PullDownMenu } from "../components/PullDownMenu";
 import { GlassButton } from "../components/GlassButton";
 import { SettingsGroup } from "../components/SettingsGroup";
+import { Text } from "../components/Text";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { usePreviewGesture } from "../features/usePreviewGesture";
 import { relativeTransform, unzoomPoint } from "../features/zoomMath";
@@ -487,7 +489,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
                   </SettingsGroup>
                 </>
               ) : (
-                <Stack gap="s">
+                <View style={{ gap: theme.spacing.s }}>
                   {presetId !== NO_LOOK_ID ? (
                     <SettingsGroup>
                       <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setLutStrength)} />
@@ -503,7 +505,6 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
                   ) : null}
                   {modelStatus !== "unsupported" ? (
                     <Button
-                      variant="secondary"
                       onPress={estimateDepth}
                       disabled={!images || saving}
                       pending={estimating !== null}
@@ -512,7 +513,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
                       {modelStatus === "missing" ? "モデルを落として推定する" : "深度を推定する"}
                     </Button>
                   ) : null}
-                </Stack>
+                </View>
               )}
             </View>
   

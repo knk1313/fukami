@@ -1,7 +1,7 @@
-import { Text } from "@knk1313/mobile-foundation";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useStageTheme } from "../theme/stage";
+import { Text } from "./Text";
 
 export interface CapsuleProps {
   children: string;

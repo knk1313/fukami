@@ -1,4 +1,3 @@
-import { ThemeProvider } from "@knk1313/mobile-foundation";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
 import { Animated, StyleSheet } from "react-native";
@@ -10,10 +9,10 @@ import { CaptureScreen, type OpenPhoto } from "./screens/CaptureScreen";
 import { EditScreen } from "./screens/EditScreen";
 
 /**
- * 写真が主役の画面なので、端末の設定にかかわらず暗い表示にする。
- * 色のついた面は、主な操作（primary）の1つだけにする。その色に blue を使う（docs/ui.md）。
+ * 写真が主役の画面なので、端末の設定にかかわらず暗い表示にする（値は theme/stage.ts）。
  * 画面は「撮る」と「仕上げる」の2つだけなので、画面の切り替えの仕組み（Expo Router）はまだ入れない。
  */
+
 /** 仕上げる画面を、撮る画面の上に、さっと浮かび上がらせる。切り替えが、ぱっと変わる感じにならないようにする */
 function FadeIn({ children }: { children: React.ReactNode }) {
   const [opacity] = useState(() => new Animated.Value(0));
@@ -54,25 +53,23 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <ThemeProvider mode="dark" accent="blue">
-        <StatusBar style="light" />
-        {/* 撮る画面は、仕上げる画面の裏に残す。戻ったときに、カメラを立ち上げ直さず、すぐに動かすため */}
-        <CaptureScreen active={opened === null} initialLookId={lookId} onOpen={open} />
-        {opened ? (
-          <FadeIn>
-            <EditScreen
-              // 写真ごとに作り直し、前の写真の調整を持ち越さない
-              key={opened.id}
-              photo={opened.photo}
-              placeholderUri={opened.placeholderUri}
-              loadError={opened.loadError}
-              notice={opened.notice}
-              initialLookId={lookId}
-              onBack={() => setOpened(null)}
-            />
-          </FadeIn>
-        ) : null}
-      </ThemeProvider>
+      <StatusBar style="light" />
+      {/* 撮る画面は、仕上げる画面の裏に残す。戻ったときに、カメラを立ち上げ直さず、すぐに動かすため */}
+      <CaptureScreen active={opened === null} initialLookId={lookId} onOpen={open} />
+      {opened ? (
+        <FadeIn>
+          <EditScreen
+            // 写真ごとに作り直し、前の写真の調整を持ち越さない
+            key={opened.id}
+            photo={opened.photo}
+            placeholderUri={opened.placeholderUri}
+            loadError={opened.loadError}
+            notice={opened.notice}
+            initialLookId={lookId}
+            onBack={() => setOpened(null)}
+          />
+        </FadeIn>
+      ) : null}
     </SafeAreaProvider>
   );
 }
