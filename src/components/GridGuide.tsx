@@ -1,5 +1,8 @@
+import { Canvas, Group, Line, vec } from "@shopify/react-native-skia";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { guideById, type GuideId } from "../features/composition";
 import { useStageTheme } from "../theme/stage";
 
 /** 線の太さ（画素） */
@@ -7,16 +10,36 @@ const LINE_WIDTH = 1;
 /** 映像を隠さないように、線は薄くする */
 const LINE_OPACITY = 0.45;
 
-/** 親いっぱいに、縦2本・横2本の線（3×3の分割）を引く構図の目安。触れない */
-export function GridGuide() {
+export interface GridGuideProps {
+  guide: GuideId;
+}
+
+/** 親いっぱいに、選んだ構図の線を引く目安。触れない。線の位置は`features/composition.ts` */
+export function GridGuide({ guide }: GridGuideProps) {
   const theme = useStageTheme();
-  const line = { position: "absolute", backgroundColor: theme.colors.foreground, opacity: LINE_OPACITY } as const;
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const { width, height } = size;
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={[line, { left: "33.3333%", top: 0, bottom: 0, width: LINE_WIDTH }]} />
-      <View style={[line, { left: "66.6667%", top: 0, bottom: 0, width: LINE_WIDTH }]} />
-      <View style={[line, { top: "33.3333%", left: 0, right: 0, height: LINE_WIDTH }]} />
-      <View style={[line, { top: "66.6667%", left: 0, right: 0, height: LINE_WIDTH }]} />
+    <View
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+    >
+      {width > 0 && height > 0 ? (
+        <Canvas style={StyleSheet.absoluteFill}>
+          <Group opacity={LINE_OPACITY}>
+            {guideById(guide).lines.map((l, i) => (
+              <Line
+                key={i}
+                p1={vec(l.x1 * width, l.y1 * height)}
+                p2={vec(l.x2 * width, l.y2 * height)}
+                color={theme.colors.foreground}
+                strokeWidth={LINE_WIDTH}
+              />
+            ))}
+          </Group>
+        </Canvas>
+      ) : null}
     </View>
   );
 }

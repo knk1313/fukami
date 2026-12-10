@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FukamiDepth, {
   DepthCameraView,
@@ -18,6 +18,7 @@ import { Shutter } from "../components/Shutter";
 import { Text } from "../components/Text";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { cameraChoices } from "../features/cameraChoices";
+import { type GuideId, GUIDES, guideById, nextGuide } from "../features/composition";
 import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
@@ -105,6 +106,7 @@ const LOCK_PRESS_MS = 500;
 /** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
 export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenProps) {
   const theme = useStageTheme();
+  const insets = useSafeAreaInsets();
   const cameraRef = useRef<DepthCameraViewRef>(null);
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
@@ -117,7 +119,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
   const [lookId, setLookId] = useState<string | null>(initialLookId ?? null);
   const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
-  const [gridOn, setGridOn] = useState(true);
+  // 構図の線。null は線なし。最初は三分割
+  const [guide, setGuide] = useState<GuideId | null>(GUIDES[0].id);
   // 触った所に出す輪。固定したときは消さずに残す
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -212,17 +215,23 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const frame = useAnimatedRect(viewfinderRect(box, lookId));
 
   return (
-    <SafeAreaView style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      {/* 上の列：グリッドの切り替え（アイコン）と、写りの選択。写りの選択は、仕上げる画面と同じプルダウンにする */}
+    // 下の安全域は除かず、下の列を画面の下端まで広げる（シャッターの上下の余白を、画面の下端までで測って、そろえるため）
+    <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
+      {/* 上の列：構図の線の切り替え（アイコン）と、写りの選択。写りの選択は、仕上げる画面と同じプルダウンにする */}
       <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
         <View style={{ width: theme.hitSize }}>
           {hasCamera ? (
             <GlassButton
               icon="grid"
               size={32}
-              selected={gridOn}
-              accessibilityLabel="グリッド"
-              onPress={() => setGridOn(!gridOn)}
+              selected={guide !== null}
+              accessibilityLabel={`構図の線：${guide ? guideById(guide).name : "なし"}`}
+              onPress={() => {
+                const next = nextGuide(guide);
+                setGuide(next);
+                // 何に変わったかを、変わったときだけ知らせる
+                show({ tone: "info", title: next ? guideById(next).name : "構図の線なし" });
+              }}
               // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
               onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
             />
@@ -237,9 +246,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         <View style={{ width: theme.hitSize }} />
       </View>
 
-      {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする */}
+      {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする。
+          上の余白は、仕上げる画面の写真の領域（`EditScreen`の`marginTop`）と同じにして、上端の位置をそろえる */}
       <View
-        style={{ width: "100%", height: (windowWidth * 4) / 3, flexShrink: 1, overflow: "hidden" }}
+        style={{ width: "100%", height: (windowWidth * 4) / 3, marginTop: theme.spacing.m, flexShrink: 1, overflow: "hidden" }}
         onLayout={(e) => setBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       >
         <Animated.View style={frame}>
@@ -275,7 +285,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               </View>
             </View>
           )}
-          {hasCamera && gridOn ? <GridGuide /> : null}
+          {hasCamera && guide ? <GridGuide guide={guide} /> : null}
           {camera.status === "ready" && camera.pointOfInterest ? (
             <Pressable
               style={StyleSheet.absoluteFill}
@@ -309,8 +319,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         </View>
       </View>
 
-      {/* 下の列：写真から選ぶ、シャッター。ファインダーの下に残った高さの真ん中に置く。狭い画面でも欠けないよう、シャッターと上下の余白の分の高さは必ず取る */}
-      <View style={[styles.controls, styles.fill, { minHeight: theme.shutterSize + theme.spacing.m * 2, paddingHorizontal: theme.spacing.l }]}>
+      {/* 下の列：写真から選ぶ、シャッター。ファインダーの下から画面の下端までの真ん中に置き、上下の余白をそろえる。狭い画面でも欠けないよう、シャッターと上下の余白の分の高さは必ず取る（余白は、ホームバーの分を下回らない） */}
+      <View style={[styles.controls, styles.fill, { minHeight: theme.shutterSize + Math.max(theme.spacing.m, insets.bottom) * 2, paddingHorizontal: theme.spacing.l }]}>
         <View style={styles.side}>
           <LibraryButton thumbnailUri={latestUri} onPress={pick} disabled={busy !== null} pending={busy === "pick"} />
         </View>
