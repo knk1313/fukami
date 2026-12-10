@@ -14,9 +14,14 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
 
   # Swift/Objective-C compatibility
+  # Core Image の Metal カーネルは、-fcikernel でコンパイルし、-cikernel でつなぐ
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'MTL_COMPILER_FLAGS' => '-fcikernel',
+    'MTLLINKER_FLAGS' => '-cikernel',
   }
 
   s.source_files = "**/*.{h,m,mm,swift,hpp,cpp}"
+  # 静的ライブラリには metallib を入れられないので、カーネルはリソースのバンドルに入れる（RawDeveloper.swift が読む）
+  s.resource_bundles = { 'FukamiDepthKernels' => ['**/*.metal'] }
 end

@@ -22,7 +22,7 @@ npm install
 npm run ios
 ```
 
-深度はシミュレーターでは取れないので、iPhoneの実機で動かします。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。
+深度はシミュレーターでは取れないので、iPhoneの実機で動かします。ネイティブのコードにMetalのカーネルがあるので、XcodeのMetal Toolchainが要ります（入っていなければ`xcodebuild -downloadComponent MetalToolchain`）。`npm run ios`のアプリは、MacのMetroがないと開けません。MacやXcodeを閉じても使うには`npm run ios:release`で入れます。7日ごとの入れ直しを自動にする手順は、[docs/iphone-install.md](docs/iphone-install.md)にあります。
 
 コマンドの一覧は[AGENTS.md](AGENTS.md)にあります。
 

@@ -31,20 +31,28 @@ enum RawDeveloper {
    RGB の一番明るい値 m が knee を越えたら、拡張 Reinhard の曲線で、画像の一番明るい値 headroom を1に、knee では傾き1でつなぐ。
    RGB は同じ割合で下げるので、色相と色の濃さは変えない（白へ抜けるのは LUT のロールオフが受け持つ）
    */
-  private static let shoulderKernel = CIColorKernel(
-    source: """
-      kernel vec4 fukamiShoulder(__sample s, float knee, float headroom) {
-        vec3 c = max(s.rgb, vec3(0.0));
-        float m = max(max(c.r, c.g), c.b);
-        float span = 1.0 - knee;
-        float t = max(min(m, headroom) - knee, 0.0) / span;
-        float w = (headroom - knee) / span;
-        float y = knee + span * t * (1.0 + t / (w * w)) / (1.0 + t);
-        float scale = m > knee ? y / m : 1.0;
-        return vec4(c * scale, s.a);
-      }
-      """
-  )
+  private static let shoulderKernel: CIColorKernel? = {
+    // カーネルは Shoulder.ci.metal にあり、FukamiDepthKernels.bundle の default.metallib に入る（FukamiDepth.podspec）
+    let bundles = [Bundle.main, Bundle(for: BundleToken.self)]
+    // 読めないときは、収めずに書き出す（白で切る）。気づけるように、記録に残す
+    guard
+      let url = bundles.lazy.compactMap({ $0.url(forResource: "FukamiDepthKernels", withExtension: "bundle") }).first,
+      let library = Bundle(url: url)?.url(forResource: "default", withExtension: "metallib"),
+      let data = try? Data(contentsOf: library)
+    else {
+      NSLog("[fukami] FukamiDepthKernels の default.metallib が見つかりません")
+      return nil
+    }
+    do {
+      return try CIColorKernel(functionName: "fukamiShoulder", fromMetalLibraryData: data)
+    } catch {
+      NSLog("[fukami] fukamiShoulder のカーネルを読めません: %@", String(describing: error))
+      return nil
+    }
+  }()
+
+  /** このモジュールのバンドルを探すための目印 */
+  private final class BundleToken {}
 
   /** 現像した写真の大きさ */
   struct Developed {
