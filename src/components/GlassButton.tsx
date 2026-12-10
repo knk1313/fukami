@@ -47,8 +47,6 @@ export function GlassButton({ icon, accessibilityLabel, onPress, disabled, pendi
   const theme = useStageTheme();
   const diameter = size ?? theme.hitSize;
   const slop = Math.max(0, (theme.hitSize - diameter) / 2);
-  const shape = SHAPES[icon];
-  const iconColor = selected ? theme.glass.onForeground : theme.glass.foreground;
   // 押している間は少し縮み、離すとバネで戻る
   const [scale] = useState(() => new Animated.Value(1));
   const press = (to: number) => Animated.spring(scale, { toValue: to, ...springConfig }).start();
@@ -68,24 +66,38 @@ export function GlassButton({ icon, accessibilityLabel, onPress, disabled, pendi
       hitSlop={slop}
     >
       <Animated.View style={{ opacity: disabled && !pending ? 0.4 : 1, transform: [{ scale }] }}>
-        <GlassSurface
-          selected={selected}
-          style={{ width: diameter, height: diameter, alignItems: "center", justifyContent: "center" }}
-        >
-          {pending ? (
-            <ActivityIndicator color={iconColor} />
-          ) : (
-            <Canvas style={{ width: 20, height: 20 }} pointerEvents="none">
-              {shape.paths.map((d) => (
-                <Path key={d} path={d} style="stroke" strokeWidth={2} strokeCap="round" strokeJoin="round" color={iconColor} />
-              ))}
-              {shape.circles?.map(([cx, cy, r]) => (
-                <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} style="stroke" strokeWidth={2} color={iconColor} />
-              ))}
-            </Canvas>
-          )}
-        </GlassSurface>
+        <GlassIconSurface icon={icon} diameter={diameter} selected={selected} pending={pending} />
       </Animated.View>
     </Pressable>
+  );
+}
+
+export interface GlassIconSurfaceProps {
+  icon: GlassIcon;
+  diameter: number;
+  selected?: boolean;
+  pending?: boolean;
+}
+
+/** 丸いボタンの見た目だけ（触れない）。`GlassButton`と、アイコンで開くプルダウン（`PullDownMenu`の`trigger`）で使う */
+export function GlassIconSurface({ icon, diameter, selected, pending }: GlassIconSurfaceProps) {
+  const theme = useStageTheme();
+  const shape = SHAPES[icon];
+  const iconColor = selected ? theme.glass.onForeground : theme.glass.foreground;
+  return (
+    <GlassSurface selected={selected} style={{ width: diameter, height: diameter, alignItems: "center", justifyContent: "center" }}>
+      {pending ? (
+        <ActivityIndicator color={iconColor} />
+      ) : (
+        <Canvas style={{ width: 20, height: 20 }} pointerEvents="none">
+          {shape.paths.map((d) => (
+            <Path key={d} path={d} style="stroke" strokeWidth={2} strokeCap="round" strokeJoin="round" color={iconColor} />
+          ))}
+          {shape.circles?.map(([cx, cy, r]) => (
+            <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} style="stroke" strokeWidth={2} color={iconColor} />
+          ))}
+        </Canvas>
+      )}
+    </GlassSurface>
   );
 }
