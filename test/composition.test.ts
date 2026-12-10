@@ -1,4 +1,4 @@
-import { GUIDES, guideById, nextGuide } from "../src/features/composition";
+import { GUIDES, NO_GUIDE_ID, guideById, guideChoices, guideFromChoice } from "../src/features/composition";
 
 describe("composition", () => {
   it("すべての線が、ファインダーの中（0〜1）に収まる", () => {
@@ -38,18 +38,16 @@ describe("composition", () => {
     ]);
   });
 
-  it("切り替えると、順に進み、最後の次は線なし、その次は最初に戻る", () => {
-    const seen: (string | null)[] = [];
-    let current = nextGuide(null);
-    for (let i = 0; i < GUIDES.length + 1; i++) {
-      seen.push(current);
-      current = nextGuide(current);
-    }
-    expect(seen).toEqual([...GUIDES.map((g) => g.id), null]);
-    expect(current).toBe(GUIDES[0].id);
+  it("選択肢は、線の種類の順に並び、最後が「なし」", () => {
+    expect(guideChoices.map((c) => c.id)).toEqual([...GUIDES.map((g) => g.id), NO_GUIDE_ID]);
   });
 
-  it("線の種類のidは重ならない", () => {
-    expect(new Set(GUIDES.map((g) => g.id)).size).toBe(GUIDES.length);
+  it("選んだ id を線の種類に直し、「なし」は null にする", () => {
+    for (const g of GUIDES) expect(guideFromChoice(g.id)).toBe(g.id);
+    expect(guideFromChoice(NO_GUIDE_ID)).toBeNull();
+  });
+
+  it("選択肢のidは重ならない", () => {
+    expect(new Set(guideChoices.map((c) => c.id)).size).toBe(guideChoices.length);
   });
 });

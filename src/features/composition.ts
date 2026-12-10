@@ -11,7 +11,7 @@ export interface GuideLine {
 
 export interface Guide {
   id: GuideId;
-  /** 切り替えたときに知らせる名前 */
+  /** プルダウンに出す名前 */
   name: string;
   lines: readonly GuideLine[];
 }
@@ -22,7 +22,7 @@ const GOLDEN = 0.381966;
 const vertical = (x: number): GuideLine => ({ x1: x, y1: 0, x2: x, y2: 1 });
 const horizontal = (y: number): GuideLine => ({ x1: 0, y1: y, x2: 1, y2: y });
 
-/** 切り替える順。最初が、アプリを開いたときの線 */
+/** プルダウンに並べる順。最初が、アプリを開いたときの線 */
 export const GUIDES: readonly Guide[] = [
   { id: "thirds", name: "三分割", lines: [vertical(1 / 3), vertical(2 / 3), horizontal(1 / 3), horizontal(2 / 3)] },
   { id: "golden", name: "黄金比", lines: [vertical(GOLDEN), vertical(1 - GOLDEN), horizontal(GOLDEN), horizontal(1 - GOLDEN)] },
@@ -37,11 +37,18 @@ export const GUIDES: readonly Guide[] = [
   { id: "center", name: "中央", lines: [vertical(0.5), horizontal(0.5)] },
 ];
 
-/** 線を出していない状態を含めた、次の線。最後の次は「線なし（null）」で、その次は最初に戻る */
-export function nextGuide(current: GuideId | null): GuideId | null {
-  if (current === null) return GUIDES[0].id;
-  const index = GUIDES.findIndex((g) => g.id === current);
-  return GUIDES[index + 1]?.id ?? null;
+/** プルダウンで「線なし」を表す id */
+export const NO_GUIDE_ID = "none";
+
+/** プルダウンの選択肢。並びは`GUIDES`の順で、最後に「線なし」 */
+export const guideChoices: readonly { id: string; label: string }[] = [
+  ...GUIDES.map((g) => ({ id: g.id, label: g.name })),
+  { id: NO_GUIDE_ID, label: "なし" },
+];
+
+/** プルダウンで選んだ id を、線の種類に直す。「線なし」と、知らない id は null */
+export function guideFromChoice(id: string): GuideId | null {
+  return GUIDES.find((g) => g.id === id)?.id ?? null;
 }
 
 export function guideById(id: GuideId): Guide {

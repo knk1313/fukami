@@ -1,5 +1,5 @@
 import { Canvas, Path } from "@shopify/react-native-skia";
-import { type ComponentRef, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { Animated, Modal, Pressable, StyleSheet, useWindowDimensions } from "react-native";
 
 import { springConfig } from "../features/motion";
@@ -22,6 +22,12 @@ export interface PullDownMenuProps {
   onChange: (id: string) => void;
   fallbackLabel: string;
   accessibilityLabel: string;
+  /** ボタンの見た目を差し替える（アイコンだけのボタンなど）。省くと、名前と山形のボタン */
+  trigger?: ReactNode;
+  /** ボタンの外に広げる、押せる範囲 */
+  hitSlop?: number;
+  /** 長押し。開発用の確認などに使う */
+  onLongPress?: () => void;
 }
 
 /** ボタンの幅は固定。名前の長さで幅が変わると、切り替えのたびに、ボタンが伸び縮みして見えるため。入りきらない名前は、末尾を省く */
@@ -33,9 +39,9 @@ const ROW_HEIGHT = 44;
 
 /**
  * iPhone のプルダウンメニュー（UIMenu）のように、触ると、ボタンの下に、選択肢の面がバネで開く。
- * 選んでいるものには、チェックが付く。面の外を触ると閉じる。撮る画面と仕上げる画面の写りの選択に使う、fukami の部品（docs/ui.md）
+ * 選んでいるものには、チェックが付く。面の外を触ると閉じる。撮る画面と仕上げる画面の写りの選択、撮る画面の構図の線の選択に使う、fukami の部品（docs/ui.md）
  */
-export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessibilityLabel }: PullDownMenuProps) {
+export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessibilityLabel, trigger, hitSlop = 4, onLongPress }: PullDownMenuProps) {
   const theme = useStageTheme();
   const { width: windowWidth } = useWindowDimensions();
   const anchor = useRef<ComponentRef<typeof Pressable>>(null);
@@ -43,6 +49,8 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
   const [rect, setRect] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [progress] = useState(() => new Animated.Value(0));
   const current = choices.find((c) => c.id === value);
+  const [pressScale] = useState(() => new Animated.Value(1));
+  const press = (to: number) => Animated.spring(pressScale, { toValue: to, ...springConfig }).start();
 
   function show() {
     anchor.current?.measureInWindow((x, y, width, height) => {
@@ -71,16 +79,22 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
         accessibilityLabel={accessibilityLabel}
         accessibilityValue={{ text: current?.label ?? fallbackLabel }}
         onPress={show}
-        hitSlop={4}
+        onLongPress={onLongPress}
+        // 差し替えたボタンは、丸いボタン（GlassButton）と同じく、押している間は少し縮み、離すとバネで戻る
+        onPressIn={trigger ? () => press(0.88) : undefined}
+        onPressOut={trigger ? () => press(1) : undefined}
+        hitSlop={hitSlop}
       >
-        <GlassSurface style={{ width: BUTTON_WIDTH, height: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 14 }}>
-          <Text variant="small" numberOfLines={1} style={{ width: LABEL_WIDTH, textAlign: "center", fontWeight: theme.fontWeight.medium, color: theme.glass.foreground }}>
-            {current?.label ?? fallbackLabel}
-          </Text>
-          <Canvas style={{ width: 12, height: 12 }} pointerEvents="none">
-            <Path path="M2 4.5l4 4 4-4" style="stroke" strokeWidth={1.8} strokeCap="round" strokeJoin="round" color={theme.glass.foreground} />
-          </Canvas>
-        </GlassSurface>
+        {trigger ? <Animated.View style={{ transform: [{ scale: pressScale }] }}>{trigger}</Animated.View> : (
+          <GlassSurface style={{ width: BUTTON_WIDTH, height: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 14 }}>
+            <Text variant="small" numberOfLines={1} style={{ width: LABEL_WIDTH, textAlign: "center", fontWeight: theme.fontWeight.medium, color: theme.glass.foreground }}>
+              {current?.label ?? fallbackLabel}
+            </Text>
+            <Canvas style={{ width: 12, height: 12 }} pointerEvents="none">
+              <Path path="M2 4.5l4 4 4-4" style="stroke" strokeWidth={1.8} strokeCap="round" strokeJoin="round" color={theme.glass.foreground} />
+            </Canvas>
+          </GlassSurface>
+        )}
       </Pressable>
 
       <Modal visible={open} transparent animationType="none" onRequestClose={() => hide()} statusBarTranslucent>

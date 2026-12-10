@@ -10,7 +10,7 @@ import FukamiDepth, {
   type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
-import { GlassButton } from "../components/GlassButton";
+import { GlassIconSurface } from "../components/GlassButton";
 import { GridGuide } from "../components/GridGuide";
 import { LibraryButton } from "../components/LibraryButton";
 import { PullDownMenu } from "../components/PullDownMenu";
@@ -18,7 +18,7 @@ import { Shutter } from "../components/Shutter";
 import { Text } from "../components/Text";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { cameraChoices } from "../features/cameraChoices";
-import { type GuideId, GUIDES, guideById, nextGuide } from "../features/composition";
+import { type GuideId, GUIDES, guideChoices, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
 import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
@@ -217,21 +217,20 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   return (
     // 下の安全域は除かず、下の列を画面の下端まで広げる（シャッターの上下の余白を、画面の下端までで測って、そろえるため）
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      {/* 上の列：構図の線の切り替え（アイコン）と、写りの選択。写りの選択は、仕上げる画面と同じプルダウンにする */}
+      {/* 上の列：構図の線の選択（アイコンで開くプルダウン）と、写りの選択。どちらも、仕上げる画面と同じプルダウンにする */}
       <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
-        <View style={{ width: theme.hitSize }}>
+        {/* ボタンを左に寄せ、横に広げない。広がると、メニューが開く起点がアイコンの真ん中からずれる */}
+        <View style={{ width: theme.hitSize, alignItems: "flex-start" }}>
           {hasCamera ? (
-            <GlassButton
-              icon="grid"
-              size={32}
-              selected={guide !== null}
-              accessibilityLabel={`構図の線：${guide ? guideById(guide).name : "なし"}`}
-              onPress={() => {
-                const next = nextGuide(guide);
-                setGuide(next);
-                // 何に変わったかを、変わったときだけ知らせる
-                show({ tone: "info", title: next ? guideById(next).name : "構図の線なし" });
-              }}
+            // 構図の線は、写りと同じプルダウンで選ぶ。ボタンは、線のアイコンだけにする
+            <PullDownMenu
+              choices={guideChoices}
+              value={guide ?? NO_GUIDE_ID}
+              onChange={(id) => setGuide(guideFromChoice(id))}
+              fallbackLabel="なし"
+              accessibilityLabel="構図の線"
+              trigger={<GlassIconSurface icon="grid" diameter={GUIDE_BUTTON_SIZE} selected={guide !== null} />}
+              hitSlop={(theme.hitSize - GUIDE_BUTTON_SIZE) / 2}
               // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
               onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
             />
@@ -334,6 +333,9 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     </SafeAreaView>
   );
 }
+
+/** 構図の線のボタンの直径。押せる範囲は`theme.hitSize`に広げる */
+const GUIDE_BUTTON_SIZE = 32;
 
 /** 開発中の確認用。長押しで順に出す */
 const SAMPLE_TOASTS: readonly ToastMessage[] = [
