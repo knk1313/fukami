@@ -246,7 +246,7 @@ enum MonoDepthEstimator {
   }
 }
 
-final class MonoDepthException: GenericException<String> {
+final class MonoDepthException: GenericException<String>, @unchecked Sendable {
   override var reason: String {
     param
   }

@@ -32,6 +32,11 @@ load_config() {
     PATH="$FUKAMI_PATH"
     export PATH
   fi
+  # launchd から動かすと LANG がなく、CocoaPods が UTF-8 でないと言って止まる（pod install の Encoding::CompatibilityError）
+  case "${LC_ALL:-${LANG:-}}" in
+    *UTF-8* | *utf8*) ;;
+    *) export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 ;;
+  esac
   return 0
 }
 
