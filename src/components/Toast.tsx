@@ -35,7 +35,11 @@ export function useToast() {
       if (!notified && key === counter.current) setToast({ ...message, key });
     });
   }, []);
-  const hide = useCallback(() => setToast(null), []);
+  // 消すときは、通知の許可を待っている途中のお知らせも取り消す
+  const hide = useCallback(() => {
+    counter.current += 1;
+    setToast(null);
+  }, []);
   return { toast, show, hide };
 }
 

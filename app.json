@@ -37,7 +37,12 @@
           "granularPermissions": ["photo"]
         }
       ],
-      "expo-notifications"
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ]
     ]
   }
 }
