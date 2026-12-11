@@ -17,8 +17,8 @@ export function Capsule({ children, style }: CapsuleProps) {
       style={[
         {
           alignSelf: "center",
-          paddingHorizontal: 10,
-          paddingVertical: 5,
+          paddingHorizontal: theme.control.capsulePadding.horizontal,
+          paddingVertical: theme.control.capsulePadding.vertical,
           borderRadius: theme.radius.full,
           backgroundColor: theme.control.surface,
         },

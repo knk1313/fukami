@@ -92,6 +92,18 @@ export interface StageTheme {
     edgeFade: number;
     /** フィルターの札の輪。カラーの写りは色相を一周、白黒の写りは白と灰色、None は灰色一色 */
     rings: { color: string[]; mono: string[]; none: string[] };
+    /** 透明。横に送る列の端を薄くする、グラデーションの終わりに使う */
+    transparent: string;
+    /** 右上の小さな文字の行の高さと、上の列・下の列の高さ。2つの画面で同じにする */
+    statusHeight: number;
+    rowHeight: number;
+    /** 札（Capsule）の内側の余白 */
+    capsulePadding: { horizontal: number; vertical: number };
+    /** シャッターの外の輪と内の輪の間 */
+    shutterGap: number;
+    /** 扇形に開く選択肢の、隣どうしの間と、扇の半径の下限 */
+    fanGap: number;
+    fanMinRadius: number;
   };
   /** ファインダーと仕上げる写真の枠。左右の余白と、角の丸み */
   viewfinder: { inset: number; radius: number };
@@ -153,6 +165,13 @@ const STAGE_THEME: StageTheme = {
       mono: ["#ffffff", "#555555", "#ffffff", "#555555"],
       none: ["#3a3a3a", "#3a3a3a"],
     },
+    transparent: "rgba(0,0,0,0)",
+    statusHeight: 28,
+    rowHeight: 52,
+    capsulePadding: { horizontal: 10, vertical: 5 },
+    shutterGap: 3,
+    fanGap: 16,
+    fanMinRadius: 96,
   },
   viewfinder: { inset: 12, radius: 6 },
   float: {

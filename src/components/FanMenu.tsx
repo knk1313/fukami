@@ -27,10 +27,6 @@ export interface FanMenuProps<T extends string> {
   disabled?: boolean;
 }
 
-/** 選択肢の間に空ける幅と、扇の半径の下限（px） */
-const GAP = 16;
-const MIN_RADIUS = 96;
-
 /**
  * 押すと、選択肢の丸いボタンが右上へ扇形に開くボタン（docs/ui.md）。
  * 開くときは、ボタンの位置から1つずつ少し弾んで広がり、閉じるときは逆の順に、弾まずにボタンへ戻る
@@ -38,7 +34,7 @@ const MIN_RADIUS = 96;
 export function FanMenu<T extends string>({ options, value, open, onOpenChange, onChange, active, accessibilityLabel, disabled }: FanMenuProps<T>) {
   const theme = useStageTheme();
   const diameter = theme.control.sm;
-  const offsets = fanOffsets(options.length, diameter, GAP, MIN_RADIUS);
+  const offsets = fanOffsets(options.length, diameter, theme.control.fanGap, theme.control.fanMinRadius);
   const [progress] = useState(() => options.map(() => new Animated.Value(0)));
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const current = options.find((o) => o.value === value) ?? options[0];

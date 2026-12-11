@@ -66,7 +66,7 @@ export function OptionRow<T extends string>({ items, value, onChange, accessibil
 }
 
 function EdgeFade({ color, width, side }: { color: string; width: number; side: "left" | "right" }) {
-  const transparent = "rgba(0,0,0,0)";
+  const transparent = useStageTheme().control.transparent;
   return (
     <Canvas pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, width, [side]: 0 }}>
       <Rect x={0} y={0} width={width} height={200}>

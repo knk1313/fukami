@@ -9,10 +9,9 @@ export interface ShutterProps {
   pending?: boolean;
 }
 
-/** 外の輪と内の輪の太さ、輪の間（px） */
+/** 外の輪と内の輪の太さ（px） */
 const OUTER = 2;
 const INNER = 2.5;
-const GAP = 3;
 
 /** 撮るボタン。白い外の輪と細い内の輪で、真ん中は黒（docs/ui.md） */
 export function Shutter({ onPress, disabled, pending }: ShutterProps) {
@@ -34,7 +33,7 @@ export function Shutter({ onPress, disabled, pending }: ShutterProps) {
         borderWidth: OUTER,
         borderColor: theme.control.foreground,
         backgroundColor: theme.stage.background,
-        padding: GAP,
+        padding: theme.control.shutterGap,
         opacity: disabled && !pending ? 0.35 : 1,
       }}
     >

@@ -371,7 +371,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
       {/* 右上の小さな文字：フィルターの名前。自分で値を変えたら「Custom」 */}
-      <View style={[styles.status, { paddingHorizontal: theme.spacing.l }]}>
+      <View style={[styles.status, { height: theme.control.statusHeight, paddingHorizontal: theme.spacing.l }]}>
         <Text style={{ color: theme.control.muted, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}>
           {custom ? "Custom" : lookName(presetId)}
         </Text>
@@ -471,14 +471,14 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       </View>
 
       {/* 上の列：撮り直す、面の切り替え、保存する */}
-      <View style={[styles.contextRow, { marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>
+      <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>
         <ControlButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
         <OptionRow items={panels} value={panel} onChange={setPanel} accessibilityLabel="仕上げの種類" />
         <ControlButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
       </View>
 
       {/* 下の列：フィルターの札か、調整する項目 */}
-      <View style={[styles.optionRow, { marginTop: theme.spacing.s }]}>
+      <View style={[styles.optionRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.s }]}>
         {panel === "look" ? (
           <OptionRow
             key="looks"
@@ -500,7 +500,17 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       </View>
 
       {/* いちばん下：選んだ項目のスライダー。撮る画面のシャッターの列と同じ場所 */}
-      <View style={[styles.bottom, { paddingHorizontal: theme.spacing.ll + theme.spacing.s, paddingBottom: Math.max(theme.spacing.m, insets.bottom) }]}>
+      <View
+        style={[
+          styles.bottom,
+          {
+            // 撮る画面のシャッターの列と同じ高さを必ず取る。低い画面では写真の側が縮み、2つの画面で写真の大きさがそろう
+            minHeight: theme.shutterSize + Math.max(theme.spacing.m, insets.bottom) * 2,
+            paddingHorizontal: theme.spacing.ll + theme.spacing.s,
+            paddingBottom: Math.max(theme.spacing.m, insets.bottom),
+          },
+        ]}
+      >
         {depthBlocked ? (
           <View style={{ gap: theme.spacing.s, alignItems: "center" }}>
             <Text style={{ color: theme.control.muted, fontSize: theme.control.labelSize, textAlign: "center" }}>
@@ -564,8 +574,8 @@ function useFadeOut(ready: boolean) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  status: { height: 28, alignItems: "flex-end", justifyContent: "center" },
-  contextRow: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  optionRow: { minHeight: 52, justifyContent: "center" },
+  status: { alignItems: "flex-end", justifyContent: "center" },
+  contextRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  optionRow: { justifyContent: "center" },
   bottom: { flex: 1, justifyContent: "center" },
 });

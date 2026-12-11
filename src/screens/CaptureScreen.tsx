@@ -240,9 +240,11 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     focusAtPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, lock);
   }
 
-  // ロックのボタン：固定していなければ、最後に合わせた所（なければ真ん中）で固定する。固定していれば外す
+  // ロックのボタン：固定していなければ、最後に合わせた所（なければ映している枠の真ん中）で固定する。固定していれば外す。
+  // 座標は、触ったときと同じく、映している枠（切り出すフィルターでは、箱より小さい）の左上から測る
   function toggleLock() {
-    const p = lastFocus.current ?? { x: box.width / 2, y: box.height / 2 };
+    const rect = viewfinderRect(box, lookId);
+    const p = lastFocus.current ?? { x: rect.width / 2, y: rect.height / 2 };
     focusAtPoint(p.x, p.y, !locked);
   }
 
@@ -290,6 +292,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       return uri ? { placeholderUri: uri, load: FukamiDepth.loadPhotoAsync(uri) } : null;
     });
   const frame = useAnimatedRect(viewfinderRect(box, lookId));
+  // フィルターで映す枠が変わったら、前に合わせた所は枠の中の同じ場所を指さないので、忘れる
+  useEffect(() => {
+    lastFocus.current = null;
+  }, [lookId]);
   const shownLook = lookId && lookId !== NO_LOOK_ID ? lookName(lookId) : "";
   const cameraBlocked = !hasCamera || camera.status !== "ready";
 
@@ -363,7 +369,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     // 下の安全域は除かず、下の列を画面の下端まで広げる（シャッターの上下の余白を、画面の下端までで測って、そろえるため）
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
       {/* 右上の小さな文字：選んでいるフィルターの名前 */}
-      <View style={[styles.status, { paddingHorizontal: theme.spacing.l }]}>
+      <View style={[styles.status, { height: theme.control.statusHeight, paddingHorizontal: theme.spacing.l }]}>
         <Text style={{ color: theme.control.muted, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}>{shownLook}</Text>
       </View>
 
@@ -457,10 +463,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       {guideOpen ? <Pressable accessibilityLabel="構図の線を閉じる" style={StyleSheet.absoluteFill} onPress={() => setGuideOpen(false)} /> : null}
 
       {/* 上の列 */}
-      <View style={[styles.contextRow, { marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>{contextRow}</View>
+      <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>{contextRow}</View>
 
       {/* 下の列 */}
-      <Animated.View style={[styles.optionRow, { marginTop: theme.spacing.s, opacity: dim }]} pointerEvents={guideOpen ? "none" : "auto"}>
+      <Animated.View style={[styles.optionRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.s, opacity: dim }]} pointerEvents={guideOpen ? "none" : "auto"}>
         {optionRow}
       </Animated.View>
 
@@ -499,9 +505,9 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  status: { height: 28, alignItems: "flex-end", justifyContent: "center" },
-  contextRow: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  optionRow: { minHeight: 52, justifyContent: "center" },
+  status: { alignItems: "flex-end", justifyContent: "center" },
+  contextRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  optionRow: { justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },
   ring: { position: "absolute", borderWidth: 1.5 },
