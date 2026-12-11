@@ -2,7 +2,7 @@ import type { TextStyle } from "react-native";
 
 /**
  * fukami の見た目の値と、色の役割の割り当て（docs/ui.md）。
- * 色はここから選び、部品に値を直接書かない。ガラス風の面、浮かぶ板のように、写真の上に重ねる面の色もここにまとめる。
+ * 色はここから選び、部品に値を直接書かない。丸いボタンや、浮かぶ板のように、写真の上に重ねる面の色もここにまとめる。
  */
 
 /** 色。写真の後ろを真っ黒にした、暗い組。使っているものだけを持つ */
@@ -61,22 +61,52 @@ export interface StageTheme {
     capsule: string;
   };
   /**
-   * 写真の上でも浮いて見える、ガラス風の丸い面（GlassSurface）と、その上の文字・線。
-   * iOS のコントロールセンターに寄せた、fukami だけの値（docs/ui.md）
+   * 撮る画面と仕上げる画面の操作の部品（丸いボタン、札、スライダー）。camera-app-ui-template の DESIGN.md の値。
+   * 押せるものはすべて丸にし、選んでいる所だけを白く塗る（docs/ui.md）
    */
-  glass: {
-    /** 切れているときの面。上から下へのグラデーション。青みのある灰色の半透明 */
-    offFill: string[];
-    /** 切れているときの縁の光。上の縁が明るく、下の縁にもうっすら反射が残る */
-    rim: string[];
-    rimStops: number[];
-    /** 入っているときの面。ほぼ不透明の白 */
-    onFill: string[];
-    /** 切れている面の上の文字と線 */
+  control: {
+    /** 選んでいないボタンの面 */
+    surface: string;
+    /** 横に送る列の、端で薄くなったボタンの面 */
+    surfaceFaded: string;
+    /** 選んでいないボタンの上の文字と線 */
     foreground: string;
-    /** 入っている面の上の文字と線 */
-    onForeground: string;
+    /** 選んでいるボタンの面と、その上の文字と線 */
+    selected: string;
+    onSelected: string;
+    /** 右上の状態の文字や、スライダーの名前のような控えめな文字 */
+    muted: string;
+    /** スライダーの溝と目盛り */
+    track: string;
+    /** 列に並べるボタンの直径 */
+    sm: number;
+    /** シャッターの左右に置くボタンの直径 */
+    md: number;
+    /** ボタンの中の文字。短い英語か、縦横比のような記号だけにする */
+    labelSize: number;
+    /** 右上の状態や、札の文字 */
+    statusSize: number;
+    /** 列のボタンの間 */
+    rowGap: number;
+    /** 横に送る列の、端を薄くする幅 */
+    edgeFade: number;
+    /** フィルターの札の輪。カラーの写りは色相を一周、白黒の写りは白と灰色、None は灰色一色 */
+    rings: { color: string[]; mono: string[]; none: string[] };
+    /** 透明。横に送る列の端を薄くする、グラデーションの終わりに使う */
+    transparent: string;
+    /** 右上の小さな文字の行の高さと、上の列・下の列の高さ。2つの画面で同じにする */
+    statusHeight: number;
+    rowHeight: number;
+    /** 札（Capsule）の内側の余白 */
+    capsulePadding: { horizontal: number; vertical: number };
+    /** シャッターの外の輪と内の輪の間 */
+    shutterGap: number;
+    /** 扇形に開く選択肢の、隣どうしの間と、扇の半径の下限 */
+    fanGap: number;
+    fanMinRadius: number;
   };
+  /** ファインダーと仕上げる写真の枠。左右の余白と、角の丸み */
+  viewfinder: { inset: number; radius: number };
   /** 写真の上に浮かぶ暗い板（プルダウンメニューの面、トースト）。iPhone のメニューと通知に寄せた、fukami だけの値 */
   float: {
     background: string;
@@ -96,14 +126,11 @@ export interface StageTheme {
     tertiary: string;
     shadow: string;
   };
-  /** 写真の枠と、調整の面の上の角の丸み。ほかの部品の角より大きい、fukami だけの値 */
-  frameRadius: number;
   /** シャッターの直径 */
   shutterSize: number;
 }
 
-const FRAME_RADIUS = 28;
-const SHUTTER_SIZE = 72;
+const SHUTTER_SIZE = 60;
 
 const STAGE_THEME: StageTheme = {
   colors,
@@ -119,14 +146,34 @@ const STAGE_THEME: StageTheme = {
     selectedForeground: colors.background,
     capsule: colors.accent,
   },
-  glass: {
-    offFill: ["rgba(128,136,150,0.46)", "rgba(92,100,114,0.52)"],
-    rim: ["rgba(255,255,255,0.62)", "rgba(255,255,255,0.10)", "rgba(255,255,255,0.10)", "rgba(255,255,255,0.34)"],
-    rimStops: [0, 0.3, 0.7, 1],
-    onFill: ["rgba(252,252,252,0.98)", "rgba(244,246,250,0.98)"],
+  control: {
+    surface: "#131313",
+    surfaceFaded: "#050505",
     foreground: "#ffffff",
-    onForeground: "#1c1c1e",
+    selected: "#ffffff",
+    onSelected: "#0a0808",
+    muted: "#a4a09b",
+    track: "#2c2c2c",
+    sm: 44,
+    md: 56,
+    labelSize: 13,
+    statusSize: 11,
+    rowGap: 10,
+    edgeFade: 40,
+    rings: {
+      color: ["#ff5a5a", "#ffd23f", "#4ee17a", "#3fb8ff", "#9b6bff"],
+      mono: ["#ffffff", "#555555", "#ffffff", "#555555"],
+      none: ["#3a3a3a", "#3a3a3a"],
+    },
+    transparent: "rgba(0,0,0,0)",
+    statusHeight: 28,
+    rowHeight: 52,
+    capsulePadding: { horizontal: 10, vertical: 5 },
+    shutterGap: 3,
+    fanGap: 16,
+    fanMinRadius: 96,
   },
+  viewfinder: { inset: 12, radius: 6 },
   float: {
     background: "rgba(44,44,46,0.94)",
     solid: "rgb(44,44,46)",
@@ -138,7 +185,6 @@ const STAGE_THEME: StageTheme = {
     tertiary: "rgba(255,255,255,0.5)",
     shadow: "#000000",
   },
-  frameRadius: FRAME_RADIUS,
   shutterSize: SHUTTER_SIZE,
 };
 

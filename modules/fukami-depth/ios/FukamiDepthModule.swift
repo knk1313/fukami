@@ -76,18 +76,18 @@ enum FukamiFiles {
 
 final class PhotoLoadException: GenericException<String>, @unchecked Sendable {
   override var reason: String {
-    "写真を読めませんでした: \(param)"
+    "Couldn’t read the photo: \(param)"
   }
 }
 
 final class CameraNotReadyException: Exception, @unchecked Sendable {
   override var reason: String {
-    "カメラの準備ができていません"
+    "The camera isn’t ready yet"
   }
 }
 
 final class CaptureFailedException: GenericException<String>, @unchecked Sendable {
   override var reason: String {
-    "撮影に失敗しました: \(param)"
+    "Couldn’t take the photo: \(param)"
   }
 }

@@ -61,17 +61,17 @@ enum MonoDepthModel {
 
     for file in files {
       guard let remote = URL(string: "\(baseURL)/\(revision)/\(packageName)/\(file.path)") else {
-        throw MonoDepthException("モデルの場所が正しくありません")
+        throw MonoDepthException("The model location is invalid")
       }
       let (temporary, response) = try await URLSession.shared.download(from: remote)
       let target = package.appendingPathComponent(file.path)
       try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
       try fileManager.moveItem(at: temporary, to: target)
       guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-        throw MonoDepthException("モデルを落とせませんでした（\(file.path)）")
+        throw MonoDepthException("Couldn’t download the model (\(file.path))")
       }
       if let expected = file.sha256, try sha256(of: target) != expected {
-        throw MonoDepthException("落としたモデルの中身が合いません（\(file.path)）")
+        throw MonoDepthException("The downloaded model doesn’t match (\(file.path))")
       }
     }
 
@@ -94,7 +94,7 @@ enum MonoDepthModel {
     defer { lock.unlock() }
     if let cached { return cached }
     guard isReady() else {
-      throw MonoDepthException("深度を推定するモデルが、まだありません")
+      throw MonoDepthException("The depth estimation model hasn’t been downloaded yet")
     }
     let url = try compiledURL()
     let configuration = MLModelConfiguration()
@@ -106,7 +106,7 @@ enum MonoDepthModel {
     } catch {
       // 壊れたモデルを残すと、落とし直せなくなる。消して、次はもう一度落とせるようにする
       try? FileManager.default.removeItem(at: url)
-      throw MonoDepthException("モデルを読めませんでした。もう一度落としてください")
+      throw MonoDepthException("Couldn’t load the model. Download it again.")
     }
   }
 
@@ -153,7 +153,7 @@ enum MonoDepthEstimator {
     let input = try inputBuffer(guide, context: inputContext)
     let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]))
     guard let depthBuffer = output.featureValue(for: "depth")?.imageBufferValue else {
-      throw MonoDepthException("モデルが深度を返しませんでした")
+      throw MonoDepthException("The model didn’t return depth")
     }
     let disparity = readDisparity(depthBuffer)
 
@@ -168,7 +168,7 @@ enum MonoDepthEstimator {
         floatURL: directory.appendingPathComponent("\(id)-depth.f32")
       )
     else {
-      throw MonoDepthException("推定した深度が平らで、ぼけに使えませんでした")
+      throw MonoDepthException("The estimated depth is too flat to use for blur")
     }
     return depth
   }
@@ -185,7 +185,7 @@ enum MonoDepthEstimator {
       &buffer
     )
     guard status == kCVReturnSuccess, let buffer else {
-      throw MonoDepthException("推定の入力を作れませんでした")
+      throw MonoDepthException("Couldn’t prepare the input for estimation")
     }
     let photo = CIImage(cgImage: image)
     let scaled = photo.transformed(

@@ -56,3 +56,24 @@ export function guideById(id: GuideId): Guide {
   if (!guide) throw new Error(`構図の線が見つかりません: ${id}`);
   return guide;
 }
+
+/** 線の代わりに描く印。縦横の線は、交わる所の十字と、端の短い目盛りにする。斜めの線は、そのまま引く */
+export interface GuideMarks {
+  /** 縦の線の位置（割合）。交わる所の十字と、上下の端の目盛りに使う */
+  xs: number[];
+  /** 横の線の位置（割合）。交わる所の十字と、左右の端の目盛りに使う */
+  ys: number[];
+  /** そのまま引く斜めの線 */
+  diagonals: GuideLine[];
+}
+
+/** 構図の線を、十字と目盛りの印に直す。並びは、線を定めた順のまま */
+export function guideMarks(id: GuideId): GuideMarks {
+  const marks: GuideMarks = { xs: [], ys: [], diagonals: [] };
+  for (const l of guideById(id).lines) {
+    if (l.x1 === l.x2) marks.xs.push(l.x1);
+    else if (l.y1 === l.y2) marks.ys.push(l.y1);
+    else marks.diagonals.push(l);
+  }
+  return marks;
+}

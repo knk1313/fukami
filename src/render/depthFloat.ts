@@ -12,7 +12,7 @@ const littleEndianHost = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 export function parseDepthFloats(buffer: ArrayBuffer, width: number, height: number): Float32Array {
   const count = width * height;
   if (!Number.isInteger(count) || count <= 0 || buffer.byteLength !== count * 4) {
-    throw new Error(`深度のファイルの大きさが合いません（${buffer.byteLength}バイト、${width}×${height}）`);
+    throw new Error(`The depth file has the wrong size (${buffer.byteLength} bytes for ${width}×${height})`);
   }
   if (littleEndianHost) {
     return new Float32Array(buffer.slice(0));

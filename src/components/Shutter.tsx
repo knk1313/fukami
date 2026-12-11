@@ -9,11 +9,14 @@ export interface ShutterProps {
   pending?: boolean;
 }
 
-/** 撮るボタン。輪の中に円を置いた、カメラのシャッターの形にする */
+/** 外の輪と内の輪の太さ（px） */
+const OUTER = 2;
+const INNER = 2.5;
+
+/** 撮るボタン。白い外の輪と細い内の輪で、真ん中は黒（docs/ui.md） */
 export function Shutter({ onPress, disabled, pending }: ShutterProps) {
   const theme = useStageTheme();
   const size = theme.shutterSize;
-  const gap = theme.spacing.xs;
   const inactive = Boolean(disabled || pending);
   return (
     <Pressable
@@ -26,11 +29,12 @@ export function Shutter({ onPress, disabled, pending }: ShutterProps) {
       style={{
         width: size,
         height: size,
-        padding: gap,
         borderRadius: theme.radius.full,
-        borderWidth: gap,
-        borderColor: theme.stage.selected,
-        opacity: disabled && !pending ? 0.5 : 1,
+        borderWidth: OUTER,
+        borderColor: theme.control.foreground,
+        backgroundColor: theme.stage.background,
+        padding: theme.control.shutterGap,
+        opacity: disabled && !pending ? 0.35 : 1,
       }}
     >
       {({ pressed }) => (
@@ -40,12 +44,13 @@ export function Shutter({ onPress, disabled, pending }: ShutterProps) {
             alignItems: "center",
             justifyContent: "center",
             borderRadius: theme.radius.full,
-            backgroundColor: theme.stage.selected,
-            // 押している間は円を少し縮め、押したことを手に返す
-            transform: [{ scale: pressed ? 0.9 : 1 }],
+            borderWidth: INNER,
+            borderColor: pending ? theme.control.track : theme.control.foreground,
+            // 押している間は内の輪を少し縮め、押したことを手に返す
+            transform: [{ scale: pressed ? 0.88 : 1 }],
           }}
         >
-          {pending ? <ActivityIndicator color={theme.stage.selectedForeground} /> : null}
+          {pending ? <ActivityIndicator color={theme.control.foreground} /> : null}
         </View>
       )}
     </Pressable>

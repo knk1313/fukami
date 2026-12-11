@@ -5,6 +5,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import type { LoadedPhoto } from "../modules/fukami-depth";
 import type { ToastMessage } from "./components/Toast";
+import { setupNotices } from "./features/notice";
 import { CaptureScreen, type OpenPhoto } from "./screens/CaptureScreen";
 import { EditScreen } from "./screens/EditScreen";
 
@@ -31,6 +32,9 @@ interface Opened {
   loadError: string | null;
   notice?: ToastMessage;
 }
+
+// アプリを開いている間も、お知らせの通知をバナーで出す
+setupNotices();
 
 export default function App() {
   const [opened, setOpened] = useState<Opened | null>(null);

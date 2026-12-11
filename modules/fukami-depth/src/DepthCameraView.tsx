@@ -14,7 +14,7 @@ let NativeView: ComponentType<NativeProps> | null = null;
  */
 export default function DepthCameraView(props: NativeProps) {
   if (Platform.OS !== "ios") {
-    throw new Error("DepthCameraView は iOS だけで使えます");
+    throw new Error("DepthCameraView is only available on iOS");
   }
   // Android で読み込んだだけで失敗しないように、使うときに初めて取りに行く
   NativeView ??= requireNativeView<NativeProps>("FukamiDepth");

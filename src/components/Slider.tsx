@@ -3,15 +3,18 @@ import {
   type AccessibilityActionEvent,
   type GestureResponderEvent,
   type LayoutChangeEvent,
+  Text,
   View,
 } from "react-native";
 
 import { useStageTheme } from "../theme/stage";
-import { Text } from "./Text";
 import { decimalsOf, filledSpan, fractionOf, snapValue, valueFromPosition } from "./sliderMath";
 
 export interface SliderProps {
+  /** 溝の上に出す名前。短い英語（「Exposure」） */
   label: string;
+  /** 読み上げの名前（日本語）。省くと label を使う */
+  accessibilityLabel?: string;
   value: number;
   min: number;
   max: number;
@@ -27,12 +30,12 @@ export interface SliderProps {
 }
 
 /**
- * 動かしながら写りを見て決める値のスライダー。iOS の標準のスライダーに寄せた fukami の部品（docs/ui.md）。
- * つまみの見た目は20pxの円、押せる範囲は高さ44px。今の値は溝の右に単位を付けて出す。
- * 縦に並べて縦にスクロールする面に置くので、横に動かしたときだけ値を変え、縦の動きはスクロールに渡す。
+ * 動かしながら写りを見て決める値のスライダー。細い線と目盛りに、白い丸のつまみを置く（docs/ui.md）。
+ * つまみの見た目は20pxの円、押せる範囲は高さ44px。名前と今の値は、溝の上の真ん中に出す。
+ * 横に動かしたときだけ値を変え、縦の動きはまわりに渡す。
  * 触って離しただけのときは、触った所の値にする。
  */
-export function Slider({ label, value, min, max, step, unit = "", format, origin, disabled, onChange }: SliderProps) {
+export function Slider({ label, accessibilityLabel, value, min, max, step, unit = "", format, origin, disabled, onChange }: SliderProps) {
   const theme = useStageTheme();
   const [width, setWidth] = useState(0);
   const range = { min, max, step };
@@ -86,83 +89,89 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
     if (delta !== 0) emit(snapValue(value + delta, range));
   }
 
+  const ticks = Array.from({ length: TICKS + 1 }, (_, i) => i / TICKS);
   return (
-    <View style={{ gap: 0, opacity: disabled ? 0.5 : 1 }}>
-      {/* 名前を左、今の値を右に出し、溝はその下の全幅に置く（iOS の設定の並べ方） */}
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: theme.spacing.m }}>
-        <Text variant="body" importantForAccessibility="no" accessibilityElementsHidden style={{ flexShrink: 1 }}>
+    <View style={{ gap: theme.spacing.xs, opacity: disabled ? 0.35 : 1 }}>
+      {/* 名前と今の値を、溝の上の真ん中に並べる */}
+      <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "baseline", gap: theme.spacing.s }}>
+        <Text
+          importantForAccessibility="no"
+          accessibilityElementsHidden
+          style={{ color: theme.control.muted, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}
+        >
           {label}
         </Text>
         <Text
-          variant="small"
-          tone="muted"
           importantForAccessibility="no"
           accessibilityElementsHidden
-          style={{ flexShrink: 0, textAlign: "right", fontVariant: ["tabular-nums"] }}
+          style={{ color: theme.control.foreground, fontSize: theme.control.labelSize, fontWeight: theme.fontWeight.semibold, fontVariant: ["tabular-nums"] }}
         >
           {shown}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <View
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel={label}
-          // 状態は aria-* で渡す（react-native-web は accessibilityState を読まないため。iOS と Android でも同じに働く）
-          aria-valuemin={min}
-          aria-valuemax={max}
-          aria-valuenow={value}
-          aria-valuetext={shown}
-          aria-disabled={Boolean(disabled)}
-          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-          onAccessibilityAction={onAction}
-          onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
-          onStartShouldSetResponder={() => !disabled}
-          // 横に動かし始めてからは、まわりのスクロールに指を渡さない。それまでは渡す
-          onResponderTerminationRequest={() => !dragging.current}
-          onResponderGrant={onGrant}
-          onResponderMove={onMove}
-          onResponderRelease={onRelease}
-          onResponderTerminate={() => {
-            dragging.current = false;
-          }}
-          style={{ flex: 1, height: theme.hitSize, justifyContent: "center" }}
-        >
-          {/* 幅を測るまでは隠す。パネルを切り替えた直後に、つまみが左端（値0）に一瞬出るのを防ぐ */}
-          <View pointerEvents="none" style={{ marginHorizontal: inset, height: theme.spacing.s, opacity: width > 0 ? 1 : 0 }}>
-            <View style={{ flex: 1, borderRadius: theme.radius.full, backgroundColor: theme.colors["muted-foreground"], opacity: 0.3 }} />
-            <View
-              style={{
-                position: "absolute",
-                top: 0,
-                bottom: 0,
-                left: from * trackWidth,
-                width: (to - from) * trackWidth,
-                borderRadius: theme.radius.full,
-                backgroundColor: theme.stage.selected,
-              }}
-            />
-          </View>
+      <View
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={accessibilityLabel ?? label}
+        // 状態は aria-* で渡す（react-native-web は accessibilityState を読まないため。iOS と Android でも同じに働く）
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        aria-valuetext={shown}
+        aria-disabled={Boolean(disabled)}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={onAction}
+        onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
+        onStartShouldSetResponder={() => !disabled}
+        // 横に動かし始めてからは、まわりのスクロールに指を渡さない。それまでは渡す
+        onResponderTerminationRequest={() => !dragging.current}
+        onResponderGrant={onGrant}
+        onResponderMove={onMove}
+        onResponderRelease={onRelease}
+        onResponderTerminate={() => {
+          dragging.current = false;
+        }}
+        style={{ height: theme.hitSize, justifyContent: "center" }}
+      >
+        {/* 幅を測るまでは隠す。項目を切り替えた直後に、つまみが左端（値0）に一瞬出るのを防ぐ */}
+        <View pointerEvents="none" style={{ marginHorizontal: inset, height: TICK_HEIGHT, justifyContent: "center", opacity: width > 0 ? 1 : 0 }}>
+          {/* 細い線と、10% ごとの目盛り。構図の線と同じ描き方 */}
+          <View style={{ height: 1, backgroundColor: theme.control.track }} />
+          {ticks.map((t) => (
+            <View key={t} style={{ position: "absolute", top: 0, bottom: 0, left: t * trackWidth, width: 1, backgroundColor: theme.control.track }} />
+          ))}
           <View
-            pointerEvents="none"
             style={{
               position: "absolute",
-              top: (theme.hitSize - thumb) / 2,
-              opacity: width > 0 ? 1 : 0,
-              left: fractionOf(value, range) * trackWidth,
-              width: thumb,
-              height: thumb,
-              borderRadius: theme.radius.full,
-              backgroundColor: theme.stage.selected,
-              borderWidth: 2,
-              borderColor: theme.stage.sheet,
+              top: (TICK_HEIGHT - 2) / 2,
+              height: 2,
+              left: from * trackWidth,
+              width: (to - from) * trackWidth,
+              backgroundColor: theme.control.selected,
             }}
           />
         </View>
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: (theme.hitSize - thumb) / 2,
+            opacity: width > 0 ? 1 : 0,
+            left: fractionOf(value, range) * trackWidth,
+            width: thumb,
+            height: thumb,
+            borderRadius: theme.radius.full,
+            backgroundColor: theme.control.selected,
+          }}
+        />
       </View>
     </View>
   );
 }
+
+/** 目盛りの数と高さ（px） */
+const TICKS = 10;
+const TICK_HEIGHT = 9;
 
 /** 触っただけか、動かしたかを分ける指の動きの幅（px） */
 const SLOP = 8;

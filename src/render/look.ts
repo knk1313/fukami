@@ -31,7 +31,7 @@ let effect: SkRuntimeEffect | null = null;
 function lookEffect(): SkRuntimeEffect {
   if (!effect) {
     effect = Skia.RuntimeEffect.Make(lookShaderSource);
-    if (!effect) throw new Error("写りのシェーダーを作れませんでした");
+    if (!effect) throw new Error("Couldn’t build the look shader");
   }
   return effect;
 }
@@ -55,7 +55,7 @@ export async function loadImage(uri: string): Promise<SkImage> {
   const data = await Skia.Data.fromURI(uri);
   try {
     const image = Skia.Image.MakeImageFromEncoded(data);
-    if (!image) throw new Error("画像を読めませんでした");
+    if (!image) throw new Error("Couldn’t read the image");
     return image;
   } finally {
     data.dispose();
@@ -67,7 +67,7 @@ export function makeSoft(photo: SkImage): SkImage {
   const w = Math.max(1, Math.round(photo.width() * SOFT_SCALE));
   const h = Math.max(1, Math.round(photo.height() * SOFT_SCALE));
   const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
-  if (!surface) throw new Error("ぼかし用の面を作れませんでした");
+  if (!surface) throw new Error("Couldn’t create the blur surface");
   // ぼかしの強さは、写真の座標で決める。下の canvas.scale が、縮めた面の大きさに合わせて縮める
   const sigma = Math.max(photo.width(), photo.height()) * SOFT_SIGMA_RATIO;
   const blur = Skia.ImageFilter.MakeBlur(sigma, sigma, TileMode.Clamp, null);
@@ -93,7 +93,7 @@ export function makeLutImage(texture: LutTexture): SkImage {
       data,
       texture.width * 4,
     );
-    if (!image) throw new Error("LUTの画像を作れませんでした");
+    if (!image) throw new Error("Couldn’t create the LUT image");
     return image;
   } finally {
     data.dispose();
@@ -181,7 +181,7 @@ export function makePreviewImage(
   const surfaceWidth = Math.max(1, Math.round(viewWidth * pixelRatio));
   const surfaceHeight = Math.max(1, Math.round(viewHeight * pixelRatio));
   const surface = Skia.Surface.MakeOffscreen(surfaceWidth, surfaceHeight) ?? Skia.Surface.Make(surfaceWidth, surfaceHeight);
-  if (!surface) throw new Error("プレビュー用の面を作れませんでした");
+  if (!surface) throw new Error("Couldn’t create the preview surface");
   let snapshot: SkImage | null = null;
   try {
     const canvas = surface.getCanvas();
@@ -215,7 +215,7 @@ export function makePreviewImage(
 export function renderToJpeg(images: LookImages, lut: SkImage, uniforms: LookUniforms, quality = 98): Uint8Array {
   const rect = cropRect(images.photo.width(), images.photo.height(), uniforms.crop);
   const surface = Skia.Surface.MakeOffscreen(rect.width, rect.height) ?? Skia.Surface.Make(rect.width, rect.height);
-  if (!surface) throw new Error("書き出し用の面を作れませんでした");
+  if (!surface) throw new Error("Couldn’t create the export surface");
   let snapshot: SkImage | null = null;
   try {
     const canvas = surface.getCanvas();

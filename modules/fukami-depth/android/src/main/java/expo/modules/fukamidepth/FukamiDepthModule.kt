@@ -41,13 +41,13 @@ class FukamiDepthModule : Module() {
     val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
     val source = Uri.parse(uri)
     fun open() = context.contentResolver.openInputStream(source)
-      ?: throw PhotoLoadException("写真を読めませんでした: $uri")
+      ?: throw PhotoLoadException("Couldn’t read the photo: $uri")
 
     // ファイル全体をメモリに写さず、まず大きさだけを読む
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     open().use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      throw PhotoLoadException("写真を読めませんでした: $uri")
+      throw PhotoLoadException("Couldn’t read the photo: $uri")
     }
     // 大きな写真は、長い辺が MAX_LONG_SIDE 以下になるまで、2の累乗で縮めて読む
     var sampleSize = 1
@@ -56,7 +56,7 @@ class FukamiDepthModule : Module() {
     }
     val decoded = open().use {
       BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
-    } ?: throw PhotoLoadException("写真を読めませんでした: $uri")
+    } ?: throw PhotoLoadException("Couldn’t read the photo: $uri")
 
     val orientation = open().use {
       ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
