@@ -92,6 +92,19 @@ enum FukamiFiles {
   static func newFile(_ ext: String, suffix: String = "") throws -> URL {
     return try directory().appendingPathComponent("\(UUID().uuidString)\(suffix).\(ext)")
   }
+
+  /** url がアプリのキャッシュ（directory）の中のファイルか */
+  static func isOwned(_ url: URL, directory: URL) -> Bool {
+    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
+    return url.isFileURL && target.hasPrefix(base)
+  }
+
+  /** アプリのキャッシュ（directory）の中のファイルだけを消す。写真のライブラリなど、外のファイルには触らない */
+  static func removeIfOwned(_ url: URL, directory: URL) {
+    guard isOwned(url, directory: directory) else { return }
+    try? FileManager.default.removeItem(at: url)
+  }
 }
 
 final class PhotoLoadException: GenericException<String>, @unchecked Sendable {

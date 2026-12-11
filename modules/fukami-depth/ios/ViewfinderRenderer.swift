@@ -111,6 +111,27 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
   }
 
   /**
+   カメラを切り替えるときなど、前のカメラの最後の絵を消して重ね画面を隠す。
+   次のカメラで映像が届いたら、captureOutput が再び表示する
+   */
+  func reset() {
+    lock.lock()
+    latest = nil
+    drawScheduled = false
+    lock.unlock()
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      // 待っている間に新しいカメラの映像が届いていれば隠さない
+      self.lock.lock()
+      let empty = self.latest == nil
+      self.lock.unlock()
+      if empty {
+        self.view.isHidden = true
+      }
+    }
+  }
+
+  /**
    写りを当てないなら、重ねた画面を隠す。
    出すのは、当てた映像が届いてから（captureOutput）。届かないうちに、黒い画面で previewLayer を隠さないため
    */

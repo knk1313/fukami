@@ -48,7 +48,7 @@ enum PhotoLoader {
       result["depth"] = depth
     }
     // 撮ったときに残した浮動小数の深度は、書き出したら要らないので、キャッシュに溜めない
-    removeIfOwned(DepthSidecar.url(for: url), directory: directory)
+    FukamiFiles.removeIfOwned(DepthSidecar.url(for: url), directory: directory)
     return result
   }
 
@@ -62,8 +62,8 @@ enum PhotoLoader {
     // 現像に失敗しても、大きなRAWと普通の写真がキャッシュに残らないようにする
     defer {
       for url in [processedURL, rawURL] {
-        removeIfOwned(DepthSidecar.url(for: url), directory: directory)
-        removeIfOwned(url, directory: directory)
+        FukamiFiles.removeIfOwned(DepthSidecar.url(for: url), directory: directory)
+        FukamiFiles.removeIfOwned(url, directory: directory)
       }
     }
     let id = UUID().uuidString
@@ -94,19 +94,6 @@ enum PhotoLoader {
     return result
   }
 
-  /** アプリのキャッシュ（directory）の中のファイルだけを消す。写真のライブラリなど、外のファイルには触らない */
-  private static func removeIfOwned(_ url: URL, directory: URL) {
-    guard isOwned(url, directory: directory) else { return }
-    try? FileManager.default.removeItem(at: url)
-  }
-
-  /** url がアプリのキャッシュ（directory）の中のファイルか */
-  private static func isOwned(_ url: URL, directory: URL) -> Bool {
-    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
-    return url.isFileURL && target.hasPrefix(base)
-  }
-
   /** ファイルの向きを読んでから extractDepth を呼ぶ。深度がなければ nil */
   private static func extractDepth(fileURL: URL, to directory: URL, id: String) throws -> [String: Any]? {
     guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
@@ -130,7 +117,7 @@ enum PhotoLoader {
     id: String
   ) throws -> [String: Any]? {
     // 浮動小数の深度は、アプリのキャッシュに撮った写真の隣にだけある
-    let sidecar = isOwned(photoURL, directory: directory) ? DepthSidecar.read(for: photoURL) : nil
+    let sidecar = FukamiFiles.isOwned(photoURL, directory: directory) ? DepthSidecar.read(for: photoURL) : nil
     guard let disparity = sidecar ?? embeddedDisparity(source) else {
       return nil
     }
@@ -193,7 +180,7 @@ enum PhotoLoader {
     return upright
   }
 
-  private static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double?) throws {
+  static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double?) throws {
     guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
       throw PhotoLoadException(url.lastPathComponent)
     }

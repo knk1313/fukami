@@ -20,7 +20,7 @@ import { Shutter } from "../components/Shutter";
 import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import type { IconName } from "../components/Icon";
-import { aspectRatio, type CaptureAspect, fitPortrait, needsCrop, nextZoom, timerSeconds, zoomLabel } from "../features/captureAspect";
+import { aspectRatio, type CaptureAspect, fitPortrait, needsCrop, nextZoom, resolveFlash, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
 import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
 import { kindOfLook, type LookKind, lookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
@@ -124,6 +124,11 @@ const guideOptions = [
 
 /** 設定（右上の歯車）の道具：タイマー、フラッシュ、縦横比（docs/capture.md） */
 type Tool = "timer" | "flash" | "aspect";
+interface ToolValues {
+  timer: TimerOption;
+  flash: FlashMode;
+  aspect: CaptureAspect;
+}
 const TOOLS: { value: Tool; accessibilityLabel: string; icon: IconName; options: { value: string; label: string; accessibilityLabel: string }[] }[] = [
   {
     value: "timer",
@@ -186,9 +191,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const [zoom, setZoom] = useState(1);
   const [position, setPosition] = useState<CameraPosition>("back");
   const [tool, setTool] = useState<Tool>("aspect");
-  const [toolValues, setToolValues] = useState<Record<Tool, string>>({ timer: "off", flash: "off", aspect: "4:3" });
-  const aspect = toolValues.aspect as CaptureAspect;
-  const flash = toolValues.flash as FlashMode;
+  const [toolValues, setToolValues] = useState<ToolValues>({ timer: "off", flash: "off", aspect: "4:3" });
+  const { aspect } = toolValues;
   // タイマーの残りの秒数。数えていないときは null。数えている間にシャッターを押すと、やめる
   const [countdown, setCountdown] = useState<number | null>(null);
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
@@ -301,21 +305,25 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       return { placeholderUri: shot.uri, load, notice };
     });
 
+  const cameraBlocked = !hasCamera || camera.status !== "ready";
+  const captureRef = useRef(capture);
+  useEffect(() => {
+    captureRef.current = capture;
+  });
+
   // タイマーを数え、0 になったら撮る。1秒ずつ減らす
   useEffect(() => {
-    if (countdown === null) return;
+    if (countdown === null || cameraBlocked) return;
     const timer = setTimeout(() => {
       if (countdown <= 1) {
         setCountdown(null);
-        capture();
+        captureRef.current();
       } else {
         setCountdown(countdown - 1);
       }
     }, 1000);
     return () => clearTimeout(timer);
-    // capture は描くたびに作り直すが、数えている間に変わる値（縦横比など）は、撮る時のものを使えばよい
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [countdown]);
+  }, [countdown, cameraBlocked]);
 
   // シャッター：タイマーがあれば数え始め、数えている間にもう一度押すとやめる
   function shutter() {
@@ -349,9 +357,11 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     lastFocus.current = null;
   }, [lookId, aspect]);
   const zoomOptions = camera.status === "ready" ? camera.zoomOptions : [1];
-  const flashModes = camera.status === "ready" ? camera.flashModes : [];
+  const flashModes = camera.status === "ready" ? camera.flashModes : null;
+  // iPhoneのカメラと同じく、カメラを切り替えてもフラッシュの選びを引き継ぎ、受け付けないカメラの間だけ Off として扱う
+  const effectiveFlash: FlashMode =
+    !hasCamera || camera.status === "error" ? "off" : flashModes ? resolveFlash(toolValues.flash, flashModes) : toolValues.flash;
   const shownLook = lookId && lookId !== NO_LOOK_ID ? lookName(lookId) : "";
-  const cameraBlocked = !hasCamera || camera.status !== "ready";
 
   // 上の列と下の列。押した所に合わせて中身を入れ替える
   let contextRow: React.ReactNode;
@@ -364,13 +374,16 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         <View style={{ width: theme.control.sm }} />
         <OptionRow
           key={`options-${tool}`}
-          // フラッシュは、カメラが光らせられないもの（前面のカメラなど）を押せなくする
+          // フラッシュは、カメラが光らせられないもの（フラッシュのないカメラなど）を押せなくする
           items={
             tool === "flash"
-              ? current.options.map((o) => ({ ...o, disabled: o.value !== "off" && camera.status === "ready" && !flashModes.includes(o.value as FlashMode) }))
+              ? current.options.map((o) => ({
+                  ...o,
+                  disabled: o.value !== "off" && (!hasCamera || camera.status === "error" || (flashModes !== null && !flashModes.includes(o.value as FlashMode))),
+                }))
               : current.options
           }
-          value={toolValues[tool]}
+          value={tool === "flash" ? effectiveFlash : toolValues[tool]}
           onChange={(v) => setToolValues((s) => ({ ...s, [tool]: v }))}
           accessibilityLabel={current.accessibilityLabel}
         />
@@ -465,8 +478,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               active={active}
               position={position}
               zoom={zoom}
-              flash={flash}
+              flash={effectiveFlash}
               onCameraReady={({ nativeEvent }) => {
+                // 切り替え前のカメラから遅れて届いた通知は無視する
+                if (nativeEvent.position !== position) return;
                 // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、こちらの記録も戻す
                 rawSkipped.current = null;
                 setCamera({
@@ -483,7 +498,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               }}
               viewfinderLut={lut}
               onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
-              onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
+              onCameraError={({ nativeEvent }) => {
+                setCountdown(null);
+                setCamera({ status: "error", message: nativeEvent.message });
+              }}
             />
           ) : null}
           {hasCamera && guide ? <GridGuide guide={guide} /> : null}
@@ -568,7 +586,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
           icon={latestUri ? undefined : "library"}
           accessibilityLabel="写真から選ぶ"
           onPress={pick}
-          disabled={busy !== null}
+          disabled={busy !== null || countdown !== null}
           pending={busy === "pick"}
         />
         <Shutter onPress={shutter} disabled={cameraBlocked || busy !== null} pending={busy === "capture"} />

@@ -10,12 +10,17 @@ import UniformTypeIdentifiers
 enum PhotoCropper {
   static func crop(_ photo: [String: Any], ratio: Double, into directory: URL) throws -> [String: Any] {
     guard
+      ratio.isFinite && ratio >= 1,
       let uriString = photo["uri"] as? String, let photoURL = URL(string: uriString),
-      let width = (photo["width"] as? NSNumber)?.intValue, let height = (photo["height"] as? NSNumber)?.intValue
+      let width = (photo["width"] as? NSNumber)?.intValue, let height = (photo["height"] as? NSNumber)?.intValue,
+      width > 0, height > 0
     else {
       throw PhotoLoadException("photo")
     }
     let rect = cropRect(width: width, height: height, ratio: ratio)
+    guard rect.width > 0, rect.height > 0 else {
+      throw PhotoLoadException("photo")
+    }
     // 切る必要がなければ、そのまま返す
     if rect.width == width && rect.height == height {
       return photo
@@ -30,7 +35,7 @@ enum PhotoCropper {
     let id = UUID().uuidString
     let croppedURL = directory.appendingPathComponent("\(id).jpg")
     // 読み込みと同じく、色の解像度を落とさないよう最高品質で書く
-    try write(cropped, to: croppedURL, type: .jpeg, quality: 1.0)
+    try PhotoLoader.write(cropped, to: croppedURL, type: .jpeg, quality: 1.0)
 
     var result = photo
     result["uri"] = croppedURL.absoluteString
@@ -45,11 +50,11 @@ enum PhotoCropper {
       }
       for key in ["uri", "floatUri"] {
         if let value = depth[key] as? String, let url = URL(string: value) {
-          removeIfOwned(url, directory: directory)
+          FukamiFiles.removeIfOwned(url, directory: directory)
         }
       }
     }
-    removeIfOwned(photoURL, directory: directory)
+    FukamiFiles.removeIfOwned(photoURL, directory: directory)
     return result
   }
 
@@ -69,11 +74,15 @@ enum PhotoCropper {
     guard
       let pngString = depth["uri"] as? String, let pngURL = URL(string: pngString),
       let floatString = depth["floatUri"] as? String, let floatURL = URL(string: floatString),
-      let width = (depth["width"] as? NSNumber)?.intValue, let height = (depth["height"] as? NSNumber)?.intValue
+      let width = (depth["width"] as? NSNumber)?.intValue, let height = (depth["height"] as? NSNumber)?.intValue,
+      width > 0, height > 0
     else {
       throw PhotoLoadException("depth")
     }
     let rect = cropRect(width: width, height: height, ratio: ratio)
+    guard rect.width > 0, rect.height > 0 else {
+      throw PhotoLoadException("depth")
+    }
 
     guard
       let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil),
@@ -83,7 +92,7 @@ enum PhotoCropper {
       throw PhotoLoadException(pngURL.lastPathComponent)
     }
     let newPNG = directory.appendingPathComponent("\(id)-depth.png")
-    try write(croppedGray, to: newPNG, type: .png, quality: nil)
+    try PhotoLoader.write(croppedGray, to: newPNG, type: .png, quality: nil)
 
     // Float32 の行優先の並びから、切る範囲の行と列だけを写す
     let data = try Data(contentsOf: floatURL)
@@ -92,10 +101,14 @@ enum PhotoCropper {
       try? FileManager.default.removeItem(at: newPNG)
       throw PhotoLoadException(floatURL.lastPathComponent)
     }
-    var out = Data(capacity: rect.width * rect.height * stride)
-    for y in rect.y..<(rect.y + rect.height) {
-      let start = (y * width + rect.x) * stride
-      out.append(data.subdata(in: start..<(start + rect.width * stride)))
+    let rowBytes = rect.width * stride
+    var out = Data(capacity: rect.height * rowBytes)
+    data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return }
+      for y in rect.y..<(rect.y + rect.height) {
+        let start = (y * width + rect.x) * stride
+        out.append(base.advanced(by: start).assumingMemoryBound(to: UInt8.self), count: rowBytes)
+      }
     }
     let newFloat = directory.appendingPathComponent("\(id)-depth.f32")
     do {
@@ -111,27 +124,5 @@ enum PhotoCropper {
     result["width"] = rect.width
     result["height"] = rect.height
     return result
-  }
-
-  private static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double?) throws {
-    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
-      throw PhotoLoadException(url.lastPathComponent)
-    }
-    var properties: [CFString: Any] = [:]
-    if let quality {
-      properties[kCGImageDestinationLossyCompressionQuality] = quality
-    }
-    CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-      throw PhotoLoadException(url.lastPathComponent)
-    }
-  }
-
-  /** アプリのキャッシュ（directory）の中のファイルだけを消す */
-  private static func removeIfOwned(_ url: URL, directory: URL) {
-    let base = directory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
-    let target = url.standardizedFileURL.resolvingSymlinksInPath().path
-    guard url.isFileURL, target.hasPrefix(base) else { return }
-    try? FileManager.default.removeItem(at: url)
   }
 }

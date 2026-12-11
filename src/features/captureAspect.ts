@@ -1,6 +1,12 @@
+import type { FlashMode } from "../../modules/fukami-depth";
+
 /** 撮る画面で選ぶ縦横比（docs/capture.md）。4:3 はセンサーのまま、ほかは撮った後で真ん中から切る */
 export const CAPTURE_ASPECTS = ["4:3", "16:9", "2:1", "1:1"] as const;
 export type CaptureAspect = (typeof CAPTURE_ASPECTS)[number];
+
+/** 撮る画面で選ぶタイマー */
+export const TIMER_OPTIONS = ["off", "3", "10"] as const;
+export type TimerOption = (typeof TIMER_OPTIONS)[number];
 
 /** 長い辺 ÷ 短い辺 */
 export function aspectRatio(aspect: CaptureAspect): number {
@@ -59,4 +65,12 @@ export function nextZoom(current: number, options: readonly number[]): number {
 /** ズームのボタンの文字（「1×」「0.5×」） */
 export function zoomLabel(zoom: number): string {
   return `${zoom}×`;
+}
+
+/**
+ * 実際に使うフラッシュ。iPhoneのカメラと同じく、背面と前面で選んだ設定を引き継ぎつつ、
+ * いまのカメラが受け付けない設定（フラッシュのないカメラなど）のあいだは off として扱う
+ */
+export function resolveFlash(preferred: FlashMode, supported: readonly FlashMode[]): FlashMode {
+  return supported.includes(preferred) ? preferred : "off";
 }

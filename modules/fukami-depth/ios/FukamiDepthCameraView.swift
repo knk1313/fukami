@@ -20,6 +20,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   /** 写り（LUT）を当てたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
   private let viewfinder = ViewfinderRenderer()
   // 以下は sessionQueue の上だけで触る
+  /** startSession を一度でも呼んだか。権限の確認前に setPosition から設定を始めないため */
+  private var started = false
+  /** 画面に出ていてカメラを動かすべき状態か */
+  private var shouldRun = false
   private var configured = false
   private var depthEnabled = false
   private var raw: RawChoice?
@@ -120,6 +124,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private func stopSession() {
     sessionQueue.async { [weak self] in
       guard let self else { return }
+      self.shouldRun = false
       if self.session.isRunning {
         self.session.stopRunning()
       }
@@ -148,6 +153,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     unfreezeViewfinder()
     sessionQueue.async { [weak self] in
       guard let self else { return }
+      self.started = true
+      self.shouldRun = true
       if !self.configured {
         guard self.configure() else { return }
       } else if let device = self.device {
@@ -174,15 +181,20 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
     session.beginConfiguration()
     session.sessionPreset = .photo
+    // つなぎ直しの途中で失敗しても、前のカメラのまま動いている扱いにしない
+    configured = false
+    device = nil
     if let input {
       session.removeInput(input)
       self.input = nil
     }
-    // 映像の出力をつなぐと深度やRAWを出せなくなるかは、カメラごとに違うので、外してから確かめ直す
+    // 映像の出力をつなぐと深度やRAWを出せなくなるかは、カメラごとに違うので、外してから確かめ直す。
+    // 前のカメラの最後の絵が重なったまま残らないよう、重ね画面も消しておく
     if viewfinderConnected {
       session.removeOutput(viewfinder.output)
       viewfinderConnected = false
     }
+    viewfinder.reset()
     do {
       let input = try AVCaptureDeviceInput(device: choice.device)
       let needsOutput = !session.outputs.contains(photoOutput)
@@ -256,9 +268,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     sessionQueue.async { [weak self] in
       guard let self, next != self.position else { return }
       self.position = next
-      // まだ設定していなければ、最初の設定で next のカメラが選ばれる
-      guard self.configured else { return }
-      _ = self.configure()
+      // まだ起動していなければ、最初の startSession で next のカメラが選ばれる
+      guard self.started else { return }
+      if self.configure(), self.shouldRun, !self.session.isRunning {
+        self.session.startRunning()
+      }
     }
   }
 

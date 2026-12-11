@@ -1,4 +1,4 @@
-import { aspectRatio, fitPortrait, needsCrop, nextZoom, timerSeconds, zoomLabel } from "../src/features/captureAspect";
+import { aspectRatio, fitPortrait, needsCrop, nextZoom, resolveFlash, timerSeconds, zoomLabel } from "../src/features/captureAspect";
 import { cropRect } from "../src/render/lookShader";
 
 describe("撮る縦横比", () => {
@@ -47,5 +47,13 @@ describe("タイマーとズーム", () => {
     expect(nextZoom(0.5, [1, 2])).toBe(1);
     expect(nextZoom(1, [])).toBe(1);
     expect(zoomLabel(0.5)).toBe("0.5×");
+  });
+
+  it("フラッシュは、カメラが受け付ければそのまま使い、受け付けないカメラの間は off になる", () => {
+    expect(resolveFlash("on", ["off", "auto", "on"])).toBe("on");
+    expect(resolveFlash("auto", ["off", "auto", "on"])).toBe("auto");
+    expect(resolveFlash("on", ["off"])).toBe("off");
+    expect(resolveFlash("auto", [])).toBe("off");
+    expect(resolveFlash("off", ["off", "auto", "on"])).toBe("off");
   });
 });
