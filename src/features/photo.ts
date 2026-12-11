@@ -44,7 +44,7 @@ export async function latestPhotoUriAsync(): Promise<string | null> {
 export async function saveJpegToLibrary(bytes: Uint8Array): Promise<void> {
   const permission = await requestPermissionsAsync(true);
   if (!permission.granted) {
-    throw new Error("写真への保存が許可されていません。設定のアプリから許可してください");
+    throw new Error("Saving to Photos isn’t allowed. Turn it on in the Settings app.");
   }
   const file = new File(Paths.cache, `fukami-${Date.now()}.jpg`);
   await file.write(bytes);

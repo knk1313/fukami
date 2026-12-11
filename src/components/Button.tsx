@@ -12,7 +12,7 @@ export interface ButtonProps extends Omit<PressableProps, "children" | "style"> 
 }
 
 /** 文字だけの四角いボタン。押せない間（disabled、pending）は薄くする */
-export function Button({ children, disabled, pending, pendingLabel = "処理中", accessibilityLabel, accessibilityState, ...props }: ButtonProps) {
+export function Button({ children, disabled, pending, pendingLabel = "Working", accessibilityLabel, accessibilityState, ...props }: ButtonProps) {
   const theme = useStageTheme();
   const inactive = Boolean(disabled || pending);
   return (

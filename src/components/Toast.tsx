@@ -112,7 +112,7 @@ function ToastCard({ toast, onHide }: { toast: ToastMessage; onHide: () => void 
             <Text style={{ fontSize: 15, lineHeight: 20, color: theme.float.secondary }}>{toast.detail}</Text>
           ) : null}
         </View>
-        <Text style={{ fontSize: 13, lineHeight: 20, color: theme.float.tertiary }}>今</Text>
+        <Text style={{ fontSize: 13, lineHeight: 20, color: theme.float.tertiary }}>now</Text>
       </View>
     </Animated.View>
   );
