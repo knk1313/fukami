@@ -83,15 +83,15 @@ function EdgeFade({ color, width, side }: { color: string; width: number; side: 
 export function Appear({ index, children }: { index: number; children: ReactNode }) {
   const [t] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const anim = Animated.spring(t, { toValue: 1, delay: Math.min(index, 8) * 18, useNativeDriver: true, damping: 15, stiffness: 260, mass: 0.7 });
+    const anim = Animated.spring(t, { toValue: 1, delay: Math.min(index, 8) * 20, useNativeDriver: true, damping: 14, stiffness: 250, mass: 0.75 });
     anim.start();
     return () => anim.stop();
   }, [t, index]);
   return (
     <Animated.View
       style={{
-        opacity: t.interpolate({ inputRange: [0, 0.6], outputRange: [0, 1], extrapolate: "clamp" }),
-        transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }],
+        opacity: t.interpolate({ inputRange: [0, 0.5], outputRange: [0, 1], extrapolate: "clamp" }),
+        transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [0.76, 1] }) }],
       }}
     >
       {children}

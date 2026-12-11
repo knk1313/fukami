@@ -8,6 +8,7 @@ import { Button } from "../components/Button";
 import { ControlButton } from "../components/ControlButton";
 import type { IconName } from "../components/Icon";
 import { OptionRow } from "../components/OptionRow";
+import { Reveal } from "../components/Reveal";
 import { Slider } from "../components/Slider";
 import { Spinner } from "../components/Spinner";
 import { downloadMonoDepthModelAsync, estimateDepthAsync, monoDepthModelStatus, saveJpegToLibrary } from "../features/photo";
@@ -478,25 +479,32 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       </View>
 
       {/* 下の列：フィルターの札か、調整する項目 */}
-      <View style={[styles.optionRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.s }]}>
-        {panel === "look" ? (
+      <View style={[styles.optionRow, { height: theme.control.rowHeight, marginTop: theme.spacing.s }]}>
+        <Reveal visible={panel === "look"} style={[StyleSheet.absoluteFill, styles.center]}>
           <OptionRow
-            key="looks"
             items={editLookChips.map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: theme.control.rings[c.kind] }))}
             value={custom ? null : presetId}
             onChange={choosePreset}
             accessibilityLabel="フィルター"
           />
-        ) : (
+        </Reveal>
+        <Reveal visible={panel === "lens"} style={[StyleSheet.absoluteFill, styles.center]}>
           <OptionRow
-            key={panel}
-            items={list.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
-            value={param.value}
-            onChange={(v) => setParamOf((s) => ({ ...s, [panel]: v }))}
-            accessibilityLabel={panel === "lens" ? "レンズの項目" : "調整の項目"}
-            scroll={list.length > 6}
+            items={lensParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
+            value={paramOf.lens}
+            onChange={(v) => setParamOf((s) => ({ ...s, lens: v }))}
+            accessibilityLabel="レンズの項目"
           />
-        )}
+        </Reveal>
+        <Reveal visible={panel === "adjust"} style={[StyleSheet.absoluteFill, styles.center]}>
+          <OptionRow
+            items={adjustParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
+            value={paramOf.adjust}
+            onChange={(v) => setParamOf((s) => ({ ...s, adjust: v }))}
+            accessibilityLabel="調整の項目"
+            scroll={adjustParams.length > 6}
+          />
+        </Reveal>
       </View>
 
       {/* いちばん下：選んだ項目のスライダー。撮る画面のシャッターの列と同じ場所 */}

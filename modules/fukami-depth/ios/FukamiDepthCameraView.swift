@@ -19,12 +19,19 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private let previewLayer: AVCaptureVideoPreviewLayer
   /** 写り（LUT）を当てたファインダー。当てるときだけ、previewLayer の上に重ねて描く（ViewfinderRenderer.swift） */
   private let viewfinder = ViewfinderRenderer()
+  /** 端末とカメラごとのセンサーの向きに合わせる（iPhone 17 の前面カメラなど）。main の上で触る */
+  private var rotationCoordinator: AnyObject?
+  private var previewRotationObservation: NSKeyValueObservation?
+  private var captureRotationObservation: NSKeyValueObservation?
   // 以下は sessionQueue の上だけで触る
   /** startSession を一度でも呼んだか。権限の確認前に setPosition から設定を始めないため */
   private var started = false
   /** 画面に出ていてカメラを動かすべき状態か */
   private var shouldRun = false
   private var configured = false
+  /** iOS 17+ で RotationCoordinator が決めた角度。接続し直すときや撮影時に使う */
+  private var previewRotationAngle: CGFloat = 90
+  private var captureRotationAngle: CGFloat = 90
   private var depthEnabled = false
   private var raw: RawChoice?
   /** RAWで撮れなかったときの、AVFoundation の理由。以後は深度を優先して、普通の写真だけで撮る */
@@ -240,10 +247,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let flashModes = photoOutput.supportedFlashModes.map { $0 == .on ? "on" : $0 == .auto ? "auto" : "off" }
     let facingName = front ? "front" : "back"
     emitStatus()
+    let readyDevice = choice.device
     DispatchQueue.main.async { [weak self] in
-      if let connection = self?.previewLayer.connection {
-        Self.setPortrait(connection)
-      }
+      self?.setupRotation(for: readyDevice)
       var event: [String: Any] = [
         "depthSupported": enabled,
         "rawFormat": rawKind,
@@ -414,7 +420,6 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       return
     }
     if let connection = output.connection(with: .video) {
-      Self.setPortrait(connection)
       // 前面のカメラは、いつものファインダーと同じく、鏡に映したように左右を返して見せる
       if connection.isVideoMirroringSupported {
         connection.automaticallyAdjustsVideoMirroring = false
@@ -522,7 +527,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         return
       }
       if let connection = self.photoOutput.connection(with: .video) {
-        Self.setPortrait(connection)
+        self.applyCaptureRotation(to: connection)
       }
 
       if let raw = self.raw, self.rawFailure == nil {
@@ -704,10 +709,94 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
   }
 
-  private static func setPortrait(_ connection: AVCaptureConnection) {
+  /**
+   main の上で呼ぶ。カメラごとのセンサーの向き（iPhone 17 の前面カメラなど）に合わせて、
+   プレビュー・LUT のファインダー・撮影の回転角度を RotationCoordinator に追従させる
+   */
+  private func setupRotation(for device: AVCaptureDevice) {
+    previewRotationObservation?.invalidate()
+    previewRotationObservation = nil
+    captureRotationObservation?.invalidate()
+    captureRotationObservation = nil
+    rotationCoordinator = nil
     if #available(iOS 17.0, *) {
-      if connection.isVideoRotationAngleSupported(90) {
-        connection.videoRotationAngle = 90
+      let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+      rotationCoordinator = coordinator
+      applyPreviewAngle(coordinator.videoRotationAngleForHorizonLevelPreview)
+      applyCaptureAngle(coordinator.videoRotationAngleForHorizonLevelCapture)
+      previewRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) {
+        [weak self] _, change in
+        guard let angle = change.newValue else { return }
+        DispatchQueue.main.async {
+          self?.applyPreviewAngle(angle)
+        }
+      }
+      captureRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) {
+        [weak self] _, change in
+        guard let angle = change.newValue else { return }
+        DispatchQueue.main.async {
+          self?.applyCaptureAngle(angle)
+        }
+      }
+    } else {
+      if let connection = previewLayer.connection, connection.isVideoOrientationSupported {
+        connection.videoOrientation = .portrait
+      }
+      sessionQueue.async { [weak self] in
+        guard let self else { return }
+        if self.viewfinderConnected, let connection = self.viewfinder.output.connection(with: .video) {
+          self.applyPreviewRotation(to: connection)
+        }
+        if let connection = self.photoOutput.connection(with: .video) {
+          self.applyCaptureRotation(to: connection)
+        }
+      }
+    }
+  }
+
+  /** main の上で呼ぶ。プレビューと LUT ファインダーに回転角度を当てる */
+  @available(iOS 17.0, *)
+  private func applyPreviewAngle(_ angle: CGFloat) {
+    if let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(angle) {
+      connection.videoRotationAngle = angle
+    }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.previewRotationAngle = angle
+      if self.viewfinderConnected, let connection = self.viewfinder.output.connection(with: .video) {
+        self.applyPreviewRotation(to: connection)
+      }
+    }
+  }
+
+  /** main の上で呼ぶ。撮影の接続に回転角度を当てる */
+  @available(iOS 17.0, *)
+  private func applyCaptureAngle(_ angle: CGFloat) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.captureRotationAngle = angle
+      if let connection = self.photoOutput.connection(with: .video) {
+        self.applyCaptureRotation(to: connection)
+      }
+    }
+  }
+
+  /** sessionQueue の上で呼ぶ */
+  private func applyPreviewRotation(to connection: AVCaptureConnection) {
+    if #available(iOS 17.0, *) {
+      if connection.isVideoRotationAngleSupported(previewRotationAngle) {
+        connection.videoRotationAngle = previewRotationAngle
+      }
+    } else if connection.isVideoOrientationSupported {
+      connection.videoOrientation = .portrait
+    }
+  }
+
+  /** sessionQueue の上で呼ぶ */
+  private func applyCaptureRotation(to connection: AVCaptureConnection) {
+    if #available(iOS 17.0, *) {
+      if connection.isVideoRotationAngleSupported(captureRotationAngle) {
+        connection.videoRotationAngle = captureRotationAngle
       }
     } else if connection.isVideoOrientationSupported {
       connection.videoOrientation = .portrait

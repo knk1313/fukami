@@ -75,6 +75,8 @@ export function makeSoft(photo: SkImage): SkImage {
   try {
     paint.setImageFilter(blur);
     const canvas = surface.getCanvas();
+    // 使い回されるGPUの面に前の絵が残らないよう、描く前に透明で消す
+    canvas.clear(Skia.Color("transparent"));
     canvas.scale(SOFT_SCALE, SOFT_SCALE);
     canvas.drawImage(photo, 0, 0, paint);
     surface.flush();
@@ -124,7 +126,7 @@ export function drawLook(
   images: LookImages,
   lut: SkImage,
   uniforms: LookUniforms,
-  options?: { mipmap?: boolean },
+  options?: { mipmap?: boolean; rect?: CropRect },
 ): void {
   const { photo, soft, depth, depthScale } = images;
   const w = photo.width();
@@ -150,9 +152,10 @@ export function drawLook(
     [photoShader, softShader, depthShader, lutShader],
   );
   const paint = Skia.Paint();
+  const area = options?.rect ?? { x: 0, y: 0, width: w, height: h };
   try {
     paint.setShader(shader);
-    canvas.drawRect(Skia.XYWHRect(0, 0, w, h), paint);
+    canvas.drawRect(Skia.XYWHRect(area.x, area.y, area.width, area.height), paint);
   } finally {
     disposeAll(paint, shader, photoShader, softShader, depthShader, lutShader, softMatrix, depthMatrix);
   }
@@ -185,6 +188,8 @@ export function makePreviewImage(
   let snapshot: SkImage | null = null;
   try {
     const canvas = surface.getCanvas();
+    // 使い回されるGPUの面に前の写真が残らないよう、描く前に透明で消す
+    canvas.clear(Skia.Color("transparent"));
     canvas.scale(pixelRatio, pixelRatio);
     // 拡大：画面の真ん中を中心に k 倍にして、tx・ty だけ動かす。見えている所だけを、画面の細かさで描く
     canvas.translate(viewWidth / 2 + zoom.tx, viewHeight / 2 + zoom.ty);
@@ -193,7 +198,7 @@ export function makePreviewImage(
     canvas.translate(offsetX, offsetY);
     canvas.scale(scale, scale);
     canvas.translate(-rect.x, -rect.y);
-    drawLook(canvas, images, lut, uniforms, { mipmap: true });
+    drawLook(canvas, images, lut, uniforms, { mipmap: true, rect });
     surface.flush();
     // 外の面のGPUの画像のままでは、画面の描画に渡すと黒くなるので、CPUの画像にしてから渡す
     snapshot = surface.makeImageSnapshot();
@@ -219,8 +224,9 @@ export function renderToJpeg(images: LookImages, lut: SkImage, uniforms: LookUni
   let snapshot: SkImage | null = null;
   try {
     const canvas = surface.getCanvas();
+    canvas.clear(Skia.Color("transparent"));
     canvas.translate(-rect.x, -rect.y);
-    drawLook(canvas, images, lut, uniforms);
+    drawLook(canvas, images, lut, uniforms, { rect });
     surface.flush();
     snapshot = surface.makeImageSnapshot();
     return snapshot.encodeToBytes(ImageFormat.JPEG, quality);

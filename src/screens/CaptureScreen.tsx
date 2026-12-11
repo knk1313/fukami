@@ -16,13 +16,14 @@ import { ControlButton } from "../components/ControlButton";
 import { FanMenu } from "../components/FanMenu";
 import { GridGuide } from "../components/GridGuide";
 import { OptionRow } from "../components/OptionRow";
+import { Reveal, SwapButton } from "../components/Reveal";
 import { Shutter } from "../components/Shutter";
 import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import type { IconName } from "../components/Icon";
 import { aspectRatio, type CaptureAspect, fitPortrait, needsCrop, nextZoom, resolveFlash, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
 import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
-import { kindOfLook, type LookKind, lookChips } from "../features/lookChoices";
+import { editLookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
@@ -157,11 +158,6 @@ const TOOLS: { value: Tool; accessibilityLabel: string; icon: IconName; options:
     options: ["4:3", "16:9", "2:1", "1:1"].map((r) => ({ value: r, label: r, accessibilityLabel: r })),
   },
 ];
-const LOOK_KINDS = [
-  { value: "color" as const, accessibilityLabel: "カラー", icon: "image" as const },
-  { value: "mono" as const, accessibilityLabel: "白黒", icon: "contrast" as const },
-];
-
 type Mode = "default" | "settings" | "presets";
 
 /**
@@ -186,7 +182,6 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const [guide, setGuide] = useState<GuideId | null>(GUIDES[0].id);
   const [guideOpen, setGuideOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("default");
-  const [kind, setKind] = useState<LookKind>(() => kindOfLook(initialLookId ?? null));
   // ズーム（表示の倍率）と、カメラの向き
   const [zoom, setZoom] = useState(1);
   const [facing, setFacing] = useState<CameraPosition>("back");
@@ -363,91 +358,6 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     !hasCamera || camera.status === "error" ? "off" : flashModes ? resolveFlash(toolValues.flash, flashModes) : toolValues.flash;
   const shownLook = lookId && lookId !== NO_LOOK_ID ? lookName(lookId) : "";
 
-  // 上の列と下の列。押した所に合わせて中身を入れ替える
-  let contextRow: React.ReactNode;
-  let optionRow: React.ReactNode;
-  if (mode === "settings") {
-    const current = TOOLS.find((t) => t.value === tool) ?? TOOLS[0];
-    contextRow = (
-      <>
-        {/* 閉じるボタンは、設定を開いたボタンと同じ右に置く。左には同じ幅の空きを取り、選択肢を真ん中に保つ */}
-        <View style={{ width: theme.control.sm }} />
-        <OptionRow
-          key={`options-${tool}`}
-          // フラッシュは、カメラが光らせられないもの（フラッシュのないカメラなど）を押せなくする
-          items={
-            tool === "flash"
-              ? current.options.map((o) => ({
-                  ...o,
-                  disabled: o.value !== "off" && (!hasCamera || camera.status === "error" || (flashModes !== null && !flashModes.includes(o.value as FlashMode))),
-                }))
-              : current.options
-          }
-          value={tool === "flash" ? effectiveFlash : toolValues[tool]}
-          onChange={(v) => setToolValues((s) => ({ ...s, [tool]: v }))}
-          accessibilityLabel={current.accessibilityLabel}
-        />
-        <ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />
-      </>
-    );
-    optionRow = <OptionRow key="tools" items={TOOLS} value={tool} onChange={setTool} accessibilityLabel="設定" />;
-  } else if (mode === "presets") {
-    contextRow = (
-      <>
-        <ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />
-        <OptionRow key="kinds" items={LOOK_KINDS} value={kind} onChange={setKind} accessibilityLabel="フィルターの種類" />
-        <ControlButton icon="none" accessibilityLabel="フィルターなし" onPress={() => setLookId(NO_LOOK_ID)} />
-      </>
-    );
-    optionRow = (
-      <OptionRow
-        key={`chips-${kind}`}
-        items={lookChips
-          .filter((c) => c.kind === kind)
-          .map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: kind === "mono" ? theme.control.rings.mono : theme.control.rings.color }))}
-        value={lookId}
-        onChange={setLookId}
-        accessibilityLabel="フィルター"
-      />
-    );
-  } else {
-    contextRow = (
-      <>
-        <FanMenu
-          options={guideOptions}
-          value={guide ?? NO_GUIDE_ID}
-          open={guideOpen}
-          onOpenChange={setGuideOpen}
-          onChange={(id) => setGuide(guideFromChoice(id))}
-          active={guide !== null}
-          accessibilityLabel="構図の線"
-          disabled={!hasCamera}
-        />
-        <Animated.View style={{ opacity: dim }} pointerEvents={guideOpen ? "none" : "auto"}>
-          <ControlButton icon="settings" accessibilityLabel="設定" onPress={() => setMode("settings")} />
-        </Animated.View>
-      </>
-    );
-    optionRow = (
-      <View key="main" style={[styles.row, { gap: theme.control.rowGap }]}>
-        <ControlButton icon="filters" accessibilityLabel="フィルター" onPress={() => setMode("presets")} disabled={!hasCamera} />
-        <ControlButton
-          label={zoomLabel(zoom)}
-          accessibilityLabel="ズーム"
-          onPress={() => setZoom((z) => nextZoom(z, zoomOptions))}
-          disabled={cameraBlocked || zoomOptions.length < 2}
-        />
-        <ControlButton
-          icon="flip"
-          accessibilityLabel="カメラを切り替える"
-          selected={facing === "front"}
-          onPress={flip}
-          disabled={cameraBlocked || busy !== null || countdown !== null}
-        />
-      </View>
-    );
-  }
-
   return (
     // 下の安全域は除かず、下の列を画面の下端まで広げる（シャッターの上下の余白を、画面の下端までで測って、そろえるため）
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
@@ -564,12 +474,87 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       {/* 構図の線を選んでいる間は、外を触ると閉じる */}
       {guideOpen ? <Pressable accessibilityLabel="構図の線を閉じる" style={StyleSheet.absoluteFill} onPress={() => setGuideOpen(false)} /> : null}
 
-      {/* 上の列 */}
-      <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>{contextRow}</View>
+      {/* 上の列：各メニューを重ねて出し入れし、開くときも閉じるときも滑らかに動かす */}
+      <View pointerEvents="box-none" style={[styles.contextRow, { height: theme.control.rowHeight, marginTop: theme.spacing.l }]}>
+        <Reveal visible={mode === "default"} keepMounted style={[StyleSheet.absoluteFill, styles.contextLeft, { paddingHorizontal: theme.spacing.l }]}>
+          <FanMenu
+            options={guideOptions}
+            value={guide ?? NO_GUIDE_ID}
+            open={guideOpen}
+            onOpenChange={setGuideOpen}
+            onChange={(id) => setGuide(guideFromChoice(id))}
+            active={guide !== null}
+            accessibilityLabel="構図の線"
+            disabled={!hasCamera}
+          />
+        </Reveal>
+        <Reveal visible={mode === "presets"} style={[StyleSheet.absoluteFill, styles.center]}>
+          <OptionRow
+            items={editLookChips.map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: theme.control.rings[c.kind] }))}
+            value={lookId ?? NO_LOOK_ID}
+            onChange={setLookId}
+            accessibilityLabel="フィルター"
+          />
+        </Reveal>
+        {TOOLS.map((t) => (
+          <Reveal key={t.value} visible={mode === "settings" && tool === t.value} style={[StyleSheet.absoluteFill, styles.center]}>
+            <OptionRow
+              // フラッシュは、カメラが光らせられないもの（フラッシュのないカメラなど）を押せなくする
+              items={
+                t.value === "flash"
+                  ? t.options.map((o) => ({
+                      ...o,
+                      disabled: o.value !== "off" && (!hasCamera || camera.status === "error" || (flashModes !== null && !flashModes.includes(o.value as FlashMode))),
+                    }))
+                  : t.options
+              }
+              value={t.value === "flash" ? effectiveFlash : toolValues[t.value]}
+              onChange={(v) => setToolValues((s) => ({ ...s, [t.value]: v }))}
+              accessibilityLabel={t.accessibilityLabel}
+            />
+          </Reveal>
+        ))}
+        {/* 閉じるボタンは、設定を開いたボタンと同じ右に置き、回しながら入れ替える */}
+        <Reveal visible={mode !== "presets"} keepMounted style={[StyleSheet.absoluteFill, styles.contextRight, { paddingHorizontal: theme.spacing.l }]}>
+          <Animated.View style={{ opacity: dim }} pointerEvents={guideOpen ? "none" : "auto"}>
+            <SwapButton
+              active={mode === "settings"}
+              size={theme.control.sm}
+              primary={<ControlButton icon="settings" accessibilityLabel="設定" onPress={() => setMode("settings")} />}
+              secondary={<ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />}
+            />
+          </Animated.View>
+        </Reveal>
+      </View>
 
       {/* 下の列 */}
-      <Animated.View style={[styles.optionRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.s, opacity: dim }]} pointerEvents={guideOpen ? "none" : "auto"}>
-        {optionRow}
+      <Animated.View style={[styles.optionRow, { height: theme.control.rowHeight, marginTop: theme.spacing.s, opacity: dim }]} pointerEvents={guideOpen ? "none" : "auto"}>
+        <Reveal visible={mode !== "settings"} keepMounted style={[StyleSheet.absoluteFill, styles.center]}>
+          <View style={[styles.row, { gap: theme.control.rowGap }]}>
+            <SwapButton
+              active={mode === "presets"}
+              size={theme.control.sm}
+              primary={<ControlButton icon="filters" accessibilityLabel="フィルター" onPress={() => setMode("presets")} disabled={!hasCamera} />}
+              secondary={<ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />}
+            />
+            <ControlButton
+              label={zoomLabel(zoom)}
+              accessibilityLabel="ズーム"
+              onPress={() => setZoom((z) => nextZoom(z, zoomOptions))}
+              disabled={cameraBlocked || zoomOptions.length < 2}
+            />
+            <ControlButton
+              icon="flip"
+              accessibilityLabel="カメラを切り替える"
+              selected={facing === "front"}
+              onPress={flip}
+              disabled={cameraBlocked || busy !== null || countdown !== null}
+            />
+          </View>
+        </Reveal>
+        <Reveal visible={mode === "settings"} style={[StyleSheet.absoluteFill, styles.center]}>
+          <OptionRow items={TOOLS} value={tool} onChange={setTool} accessibilityLabel="設定" />
+        </Reveal>
       </Animated.View>
 
       {/* シャッターの列：写真から選ぶ、シャッター、AE/AF ロック。下の余白は、ホームバーの分を下回らない */}
@@ -608,7 +593,9 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
   status: { alignItems: "flex-end", justifyContent: "center" },
-  contextRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  contextRow: { justifyContent: "center" },
+  contextLeft: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start" },
+  contextRight: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end" },
   optionRow: { justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },

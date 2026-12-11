@@ -21,7 +21,7 @@ export const lookChips: readonly LookChip[] = lookPresets.map((p) => ({
   kind: p.params.monochrome > 0 ? "mono" : "color",
 }));
 
-/** 仕上げる画面の札。先頭に、フィルターを当てない None を置く */
+/** 撮る画面と仕上げる画面の札。先頭に、フィルターを当てない None を置く */
 export const editLookChips: readonly LookChip[] = [{ id: NO_LOOK_ID, name: NO_LOOK_NAME, short: "N", kind: "none" }, ...lookChips];
 
 /** フィルターの種類を決める。分からない id と None は color の側で見せる */
