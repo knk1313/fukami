@@ -43,8 +43,18 @@ export function FanMenu<T extends string>({ options, value, open, onOpenChange, 
     animation.current?.stop();
     if (open) {
       animation.current = Animated.stagger(
-        28,
-        progress.map((p) => Animated.spring(p, { toValue: 1, useNativeDriver: true, damping: 14, stiffness: 240, mass: 0.8 })),
+        24,
+        progress.map((p) =>
+          Animated.spring(p, {
+            toValue: 1,
+            useNativeDriver: true,
+            damping: 16,
+            stiffness: 280,
+            mass: 0.75,
+            restDisplacementThreshold: 0.01,
+            restSpeedThreshold: 0.01,
+          }),
+        ),
       );
       animation.current.start();
     } else {

@@ -65,13 +65,14 @@ export interface IconProps {
 }
 
 /**
- * アイコンを CPU のラスタライザ（Skia.Surface.Make）で高解像度に描いて PNG にキャッシュする。
- * iOS の Metal（Canvas）は MSAA なしで細い曲線パスがギザつきやすいため、解析的アンチエイリアス＋2倍スーパーサンプリングで滑らかに出す
+ * アイコンを CPU のラスタライザ（Skia.Surface.Make）で画面の実画素（1:1）に合わせて描いて PNG にキャッシュする。
+ * iOS の Metal（Canvas）は MSAA なしで細い曲線パスがギザつきやすく、
+ * また実画素より大きく作って縮小させると ImageIO のサムネイル変換が走ってぼやけるため、画面の倍率ちょうどの実画素で描く
  */
 const iconCache = new Map<string, string>();
 
-function renderIconUri(name: IconName, color: string, size: number): string | null {
-  const px = Math.max(1, Math.ceil(size * Math.max(3, PixelRatio.get()) * 2));
+function renderIconUri(name: IconName, color: string, size: number, scale: number): string | null {
+  const px = Math.max(1, Math.round(size * scale));
   const key = `${name}|${color}|${px}`;
   const cached = iconCache.get(key);
   if (cached) return cached;
@@ -133,7 +134,8 @@ function renderIconUri(name: IconName, color: string, size: number): string | nu
 
 /** アイコン。触れない（押すのは、それを包むボタン） */
 export function Icon({ name, color, size = 22 }: IconProps) {
-  const uri = useMemo(() => renderIconUri(name, color, size), [name, color, size]);
+  const scale = Math.max(2, PixelRatio.get());
+  const uri = useMemo(() => renderIconUri(name, color, size, scale), [name, color, size, scale]);
   if (!uri) return null;
-  return <Image source={{ uri }} style={{ width: size, height: size }} fadeDuration={0} resizeMode="contain" pointerEvents="none" />;
+  return <Image source={{ uri, width: size, height: size, scale }} style={{ width: size, height: size }} fadeDuration={0} resizeMode="contain" pointerEvents="none" />;
 }

@@ -30,9 +30,9 @@ const RING = 2;
 
 const ringCache = new Map<string, string>();
 
-/** フィルター札の外側の輪を CPU ラスタライザで滑らかに描いてキャッシュする */
-function renderRingUri(ring: readonly string[], diameter: number): string | null {
-  const px = Math.max(1, Math.ceil(diameter * Math.max(3, PixelRatio.get()) * 2));
+/** フィルター札の外側の輪を CPU ラスタライザで画面の実画素（1:1）に滑らかに描いてキャッシュする */
+function renderRingUri(ring: readonly string[], diameter: number, scale: number): string | null {
+  const px = Math.max(1, Math.round(diameter * scale));
   const key = `${ring.join(",")}|${px}`;
   const cached = ringCache.get(key);
   if (cached) return cached;
@@ -78,7 +78,8 @@ export function ControlButton({ accessibilityLabel, label, icon, thumbnailUri, s
   const on = Boolean(selected);
   const ink = on ? theme.control.onSelected : theme.control.foreground;
   const inner = ring ? diameter - RING * 2 : diameter;
-  const ringUri = useMemo(() => (ring ? renderRingUri(ring, diameter) : null), [ring, diameter]);
+  const pixelScale = Math.max(2, PixelRatio.get());
+  const ringUri = useMemo(() => (ring ? renderRingUri(ring, diameter, pixelScale) : null), [ring, diameter, pixelScale]);
   return (
     <Pressable
       accessibilityRole="button"
@@ -95,7 +96,7 @@ export function ControlButton({ accessibilityLabel, label, icon, thumbnailUri, s
     >
       <Animated.View style={{ width: diameter, height: diameter, opacity: disabled && !pending ? 0.35 : 1, transform: [{ scale }] }}>
         {ringUri ? (
-          <Image source={{ uri: ringUri }} style={{ position: "absolute", width: diameter, height: diameter }} fadeDuration={0} pointerEvents="none" />
+          <Image source={{ uri: ringUri, width: diameter, height: diameter, scale: pixelScale }} style={{ position: "absolute", width: diameter, height: diameter }} fadeDuration={0} pointerEvents="none" />
         ) : null}
         <View
           style={{

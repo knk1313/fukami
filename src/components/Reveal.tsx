@@ -24,7 +24,16 @@ export function Reveal({ visible, keepMounted = false, style, children }: Reveal
 
   useEffect(() => {
     if (visible) {
-      const anim = Animated.spring(t, { toValue: 1, useNativeDriver: true, damping: 16, stiffness: 260, mass: 0.75 });
+      // 短い余韻で素早く 1.0 に落ち着かせ、CoreAnimation の半端な拡大合成が長引いてガビつくのを防ぐ
+      const anim = Animated.spring(t, {
+        toValue: 1,
+        useNativeDriver: true,
+        damping: 20,
+        stiffness: 320,
+        mass: 0.7,
+        restDisplacementThreshold: 0.01,
+        restSpeedThreshold: 0.01,
+      });
       anim.start();
       return () => anim.stop();
     }
@@ -45,8 +54,8 @@ export function Reveal({ visible, keepMounted = false, style, children }: Reveal
       style={[
         style,
         {
-          opacity: t,
-          transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] }) }],
+          opacity: t.interpolate({ inputRange: [0, 0.45], outputRange: [0, 1], extrapolate: "clamp" }),
+          transform: [{ scale: t.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }],
         },
       ]}
     >
@@ -72,8 +81,16 @@ export function SwapButton({ active, size, primary, secondary }: SwapButtonProps
 
   useEffect(() => {
     const anim = active
-      ? Animated.spring(t, { toValue: 1, useNativeDriver: true, damping: 14, stiffness: 260, mass: 0.75 })
-      : Animated.timing(t, { toValue: 0, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+      ? Animated.spring(t, {
+          toValue: 1,
+          useNativeDriver: true,
+          damping: 18,
+          stiffness: 320,
+          mass: 0.7,
+          restDisplacementThreshold: 0.01,
+          restSpeedThreshold: 0.01,
+        })
+      : Animated.timing(t, { toValue: 0, duration: 150, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     anim.start();
     return () => anim.stop();
   }, [active, t]);
