@@ -69,7 +69,8 @@ class FukamiDepthModule : Module() {
     try {
       val dir = File(context.cacheDir, "fukami").apply { mkdirs() }
       val file = File(dir, "${UUID.randomUUID()}.jpg")
-      FileOutputStream(file).use { upright.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+      // 中間のファイルで画質を落とさないよう、最高品質で書く
+      FileOutputStream(file).use { upright.compress(Bitmap.CompressFormat.JPEG, 100, it) }
       return mapOf(
         "uri" to Uri.fromFile(file).toString(),
         "width" to upright.width,

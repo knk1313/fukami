@@ -49,6 +49,24 @@ const signed = (v: number) => {
 const signedFixed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
 const degrees = (v: number) => `${Math.round(v)}`;
 
+interface PresetState {
+  presetId: string;
+  params: LookParams;
+  effects: LookEffects;
+  blurAmount: number;
+}
+
+/** フィルターの id から、仕上げる画面の初期値・切替先の値をまとめて作る */
+function presetStateFor(id: string): PresetState | null {
+  if (id === NO_LOOK_ID) {
+    // フィルターなし：色も効果もぼけも当てない
+    return { presetId: id, params: neutralLook, effects: neutralEffects, blurAmount: 0 };
+  }
+  const preset = lookPresets.find((p) => p.id === id);
+  if (!preset) return null;
+  return { presetId: id, params: preset.params, effects: preset.effects, blurAmount: blurAmountFor(preset.lens) };
+}
+
 export interface EditScreenProps {
   /** 読み込み（RAWの現像、深度の取り出し）が終わった写真。終わるまでは null で、placeholderUri の絵を見せる */
   photo: LoadedPhoto | null;
@@ -95,13 +113,15 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       mass: 1,
     }).start();
   };
-  const [presetId, setPresetId] = useState<string>(lookPresets[0].id);
-  const [params, setParams] = useState<LookParams>(lookPresets[0].params);
+  // 撮る画面で選んだ写りを最初の値にする。何も選んでいなかったときは「None」（フィルターなし）で始める
+  const initialLook = useMemo(() => presetStateFor(initialLookId ?? NO_LOOK_ID) ?? presetStateFor(NO_LOOK_ID)!, [initialLookId]);
+  const [presetId, setPresetId] = useState<string>(initialLook.presetId);
+  const [params, setParams] = useState<LookParams>(initialLook.params);
   // LUTでは表せない効果（切り出し、四隅の暗さ、粒子など）。自分で値を変えても、選んだフィルターのものを使い続ける
-  const [effects, setEffects] = useState<LookEffects>(lookPresets[0].effects);
+  const [effects, setEffects] = useState<LookEffects>(initialLook.effects);
   const [lutStrength, setLutStrength] = useState(1);
   // ぼけの強さの最初の値は、フィルターの元にしたレンズの数字から決める
-  const [blurAmount, setBlurAmount] = useState(() => blurAmountFor(lookPresets[0].lens));
+  const [blurAmount, setBlurAmount] = useState<number>(initialLook.blurAmount);
   // 触って選んだピント。選ぶまでは、写真の真ん中の深度を使う
   const [pickedFocus, setPickedFocus] = useState<number | null>(null);
   const [focusRange, setFocusRange] = useState(0.1);
@@ -207,6 +227,8 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   // 切り出しが変わるとき（iPhone ↔ Leica）は、前の画像を残して、新しい画像とすり替える。
   // 写真の大きさが一気に変わって見えないよう、前の画像は拡大・縮小しながら消え、新しい画像は、前の大きさから元の大きさへ落ち着く
   const shownPreview = useRef<{ image: SkImage; scale: number; crop: CropKind } | null>(null);
+  const ghostRef = useRef<{ image: SkImage; scale: number } | null>(null);
+  const swapAnim = useRef<Animated.CompositeAnimation | null>(null);
   const [ghost, setGhost] = useState<{ image: SkImage; scale: number } | null>(null);
   const [swap] = useState(() => new Animated.Value(1));
   // 描く前に（画面に出る前に）すり替えの用意をする。後だと、新しい画像が一瞬だけ新しい大きさで出て、カクッと見える
@@ -215,17 +237,44 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     shownPreview.current = preview ? { image: preview.image, scale: preview.scale, crop: shown.effects.crop } : null;
     if (!previous || previous.image === preview?.image) return;
     if (preview && previous.crop !== shown.effects.crop && previous.scale !== preview.scale) {
+      // 前のすり替えが動いていたら先に止めて手放す
+      swapAnim.current?.stop();
+      swapAnim.current = null;
+      if (ghostRef.current) {
+        ghostRef.current.image.dispose();
+        ghostRef.current = null;
+      }
       // 前の画像は、消えるまで手放さない
-      setGhost({ image: previous.image, scale: previous.scale });
+      const nextGhost = { image: previous.image, scale: previous.scale };
+      ghostRef.current = nextGhost;
+      setGhost(nextGhost);
       swap.setValue(0);
-      Animated.spring(swap, { toValue: 1, useNativeDriver: true, damping: 20, stiffness: 170, mass: 1 }).start(() => {
+      const anim = Animated.spring(swap, { toValue: 1, useNativeDriver: true, damping: 20, stiffness: 170, mass: 1 });
+      swapAnim.current = anim;
+      anim.start(({ finished }) => {
+        if (!finished || ghostRef.current !== nextGhost) return;
+        swapAnim.current = null;
+        ghostRef.current = null;
         setGhost(null);
-        previous.image.dispose();
+        nextGhost.image.dispose();
       });
     } else {
       previous.image.dispose();
     }
   }, [preview, shown.effects.crop, swap]);
+
+  // 画面を閉じるときに、残っているプレビューとすり替え用の画像を確実に手放す
+  useEffect(
+    () => () => {
+      swapAnim.current?.stop();
+      swapAnim.current = null;
+      ghostRef.current?.image.dispose();
+      ghostRef.current = null;
+      shownPreview.current?.image.dispose();
+      shownPreview.current = null;
+    },
+    [],
+  );
 
   function onLayout(e: LayoutChangeEvent) {
     const { width, height } = e.nativeEvent.layout;
@@ -254,20 +303,12 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   }
 
   function choosePreset(id: string) {
-    if (id === NO_LOOK_ID) {
-      // フィルターなし：色も効果もぼけも当てない
-      setPresetId(id);
-      setParams(neutralLook);
-      setEffects(neutralEffects);
-      setBlurAmount(0);
-      return;
-    }
-    const preset = lookPresets.find((p) => p.id === id);
-    if (!preset) return;
-    setPresetId(id);
-    setParams(preset.params);
-    setEffects(preset.effects);
-    setBlurAmount(blurAmountFor(preset.lens));
+    const next = presetStateFor(id);
+    if (!next) return;
+    setPresetId(next.presetId);
+    setParams(next.params);
+    setEffects(next.effects);
+    setBlurAmount(next.blurAmount);
   }
 
   /** 値を変えて、自分のLUTにする。続けて押しても前の変更を消さないように、前の値から作る */
@@ -306,11 +347,20 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     try {
       // 書き出しは元の大きさで描くので、少し時間がかかる。先に「保存中」を描かせてから始める
       await new Promise((resolve) => requestAnimationFrame(resolve));
-      // 画面のLUTは間引いて作り直しているので、保存には今の値で作ったLUTを使い、使い終わったら手放す
+      // 画面のLUTや効果は間引いて遅延させているので、保存には今の最新の値を使い、使い終わったら手放す
       const lut = makeLutImage(lutToTexture(buildLutCached(params, LUT_SIZE)));
+      const saveUniforms: LookUniforms = {
+        lutSize: LUT_SIZE,
+        lutStrength,
+        hasDepth,
+        focusDepth,
+        focusRange,
+        blurAmount,
+        ...effectUniforms(effects, lutStrength),
+      };
       let bytes: Uint8Array;
       try {
-        bytes = renderToJpeg(images, lut, uniforms);
+        bytes = renderToJpeg(images, lut, saveUniforms);
       } finally {
         lut.dispose();
       }
@@ -321,14 +371,6 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     } finally {
       setSaving(false);
     }
-  }
-
-  // 撮る画面で選んだ写りを、最初の1回だけ当てる。描いている途中で当て直すので、選ぶ前の写りは画面に出ない
-  const [initialLookApplied, setInitialLookApplied] = useState(false);
-  if (!initialLookApplied) {
-    setInitialLookApplied(true);
-    // 撮る画面で何も選んでいなかった（ファインダーに何も当てていなかった）ときは、「None」（フィルターなし）で始める
-    choosePreset(initialLookId ?? NO_LOOK_ID);
   }
 
   const ring = theme.hitSize;
@@ -479,15 +521,13 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
           <ScrollView ref={panelScroll} style={styles.fill} contentContainerStyle={{ paddingBottom: theme.spacing.m }}>
             <View style={[{ gap: theme.spacing.m }, panel === "blur" ? null : styles.hidden]}>
               {hasDepth ? (
-                <>
-                  <SettingsGroup>
-                    {presetId !== NO_LOOK_ID ? (
-                      <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setLutStrength)} />
-                    ) : null}
-                    <Slider label="ぼかしの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setBlurAmount)} />
-                    <Slider label="ピントの範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={slide(setFocusRange)} />
-                  </SettingsGroup>
-                </>
+                <SettingsGroup>
+                  {presetId !== NO_LOOK_ID ? (
+                    <Slider label="フィルターの強さ" value={lutStrength} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setLutStrength)} />
+                  ) : null}
+                  <Slider label="ぼかしの強さ" value={blurAmount} min={0} max={1} step={0.05} unit="%" format={percent} onChange={slide(setBlurAmount)} />
+                  <Slider label="ピントの範囲" value={focusRange} min={0} max={0.5} step={0.05} unit="%" format={percent} onChange={slide(setFocusRange)} />
+                </SettingsGroup>
               ) : (
                 <View style={{ gap: theme.spacing.s }}>
                   {presetId !== NO_LOOK_ID ? (

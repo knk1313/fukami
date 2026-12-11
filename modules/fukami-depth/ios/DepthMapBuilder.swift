@@ -14,6 +14,13 @@ enum DepthMapBuilder {
   /** 書き出す地図の長い辺の上限。写真がこれより小さければ写真の大きさにする */
   static let maxLongSide = 2048
 
+  /** 浮動小数の深度をそのまま読むための CIContext（色空間の変換をせず RGBAf で描く） */
+  private static let floatContext = CIContext(options: [
+    .workingColorSpace: NSNull(),
+    .outputColorSpace: NSNull(),
+    .workingFormat: NSNumber(value: CIFormat.RGBAf.rawValue),
+  ])
+
   /** 写真の向きを直す前の、端末の向きのままの視差の地図 */
   struct Disparity {
     let width: Int
@@ -95,28 +102,12 @@ enum DepthMapBuilder {
     else {
       return nil
     }
-    // 1チャンネルの形式で描けない端末があっても困らないように、4チャンネルで描いて R だけを使う
-    var rgba = [Float](repeating: 0, count: width * height * 4)
-    let context = CIContext(options: [
-      .workingColorSpace: NSNull(),
-      .outputColorSpace: NSNull(),
-      .workingFormat: NSNumber(value: CIFormat.RGBAf.rawValue),
-    ])
-    rgba.withUnsafeMutableBytes { buffer in
-      context.render(
-        upsampled,
-        toBitmap: buffer.baseAddress!,
-        rowBytes: width * 4 * MemoryLayout<Float>.size,
-        bounds: CGRect(x: 0, y: 0, width: width, height: height),
-        format: .RGBAf,
-        colorSpace: nil
-      )
-    }
+    let rendered = renderRedChannel(upsampled, width: width, height: height)
     var values = [Float](repeating: 0, count: width * height)
     var drawnLow = Float.infinity
     var drawnHigh = -Float.infinity
     for i in 0..<values.count {
-      let t = rgba[i * 4]
+      let t = rendered[i]
       drawnLow = min(drawnLow, t)
       drawnHigh = max(drawnHigh, t)
       values[i] = lowest + t * span
@@ -156,6 +147,49 @@ enum DepthMapBuilder {
   /** 書き出す地図の大きさ。写真の縦横比のまま、長い辺を maxLongSide までにする */
   static func targetLongSide(photoWidth: Int, photoHeight: Int) -> Int {
     return min(max(photoWidth, photoHeight), maxLongSide)
+  }
+
+  /**
+   輪郭の手がかり（または単眼推定の入力）に使う写真。
+   向きを直し、書き出す地図の大きさ（長い辺 maxLongSide まで）に縮めて返す
+   */
+  static func makeGuide(from source: CGImageSource) -> CGImage? {
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+    let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+    let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+    var longSide = targetLongSide(photoWidth: pixelWidth, photoHeight: pixelHeight)
+    if longSide == 0 {
+      longSide = maxLongSide
+    }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: longSide,
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+  }
+
+  /**
+   1チャンネルの浮動小数の画像を、色空間を変換せずに Float32 の配列として読む。
+   1チャンネルの形式で描けない端末があっても困らないように、4チャンネル（RGBAf）で描いて R だけを使う
+   */
+  static func renderRedChannel(_ image: CIImage, width: Int, height: Int) -> [Float] {
+    var rgba = [Float](repeating: 0, count: width * height * 4)
+    rgba.withUnsafeMutableBytes { buffer in
+      floatContext.render(
+        image,
+        toBitmap: buffer.baseAddress!,
+        rowBytes: width * 4 * MemoryLayout<Float>.size,
+        bounds: CGRect(x: 0, y: 0, width: width, height: height),
+        format: .RGBAf,
+        colorSpace: nil
+      )
+    }
+    var values = [Float](repeating: 0, count: width * height)
+    for i in 0..<values.count {
+      values[i] = rgba[i * 4]
+    }
+    return values
   }
 
   /** 1チャンネルの Float32 の画像にする。行は上から */

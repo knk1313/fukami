@@ -54,6 +54,11 @@ enum RawDeveloper {
   /** このモジュールのバンドルを探すための目印 */
   private final class BundleToken {}
 
+  /** 現像とハイライトの計算に使い回す CIContext。途中の計算は光の量（リニア）で行う */
+  private static let context = CIContext(options: [
+    .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB) as Any
+  ])
+
   /** 現像した写真の大きさ */
   struct Developed {
     let width: Int
@@ -81,16 +86,16 @@ enum RawDeveloper {
     guard let image = filter.outputImage, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else {
       throw PhotoLoadException(rawURL.lastPathComponent)
     }
-    // シェーダーとLUTは sRGB として計算するので、sRGB で書き出す（docs/raw.md）。途中の計算は光の量（リニア）で行う
-    let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB) as Any])
+    // シェーダーとLUTは sRGB として計算するので、sRGB で書き出す（docs/raw.md）
 
     // 白より明るく残った光を、白へなだらかに収める（白で切ると、空や光の当たった肌が平らに飛ぶため）
     let shaped = rolledOff(image, context: context)
     // 左上が原点になるように動かす（JPEGに書くときに余白が出ないように）
     let placed = shaped.transformed(by: CGAffineTransform(translationX: -shaped.extent.minX, y: -shaped.extent.minY))
 
+    // 中間のファイルで色の解像度（4:2:0）や細かいディテールを落とさないよう、最高品質（1.0・4:4:4）で書く
     let options: [CIImageRepresentationOption: Any] = [
-      CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95
+      CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 1.0
     ]
     try context.writeJPEGRepresentation(of: placed, to: url, colorSpace: srgb, options: options)
     return Developed(width: Int(placed.extent.width.rounded()), height: Int(placed.extent.height.rounded()))

@@ -133,6 +133,9 @@ enum MonoDepthEstimator {
    */
   static let inputSize = CGSize(width: 518, height: 392)
 
+  /** 入力の画素の入れ物へ描くのに使い回す CIContext */
+  private static let inputContext = CIContext()
+
   /**
    photoURL（向きを直した写真。loadPhotoAsync が書き出したもの）から深度を推定し、directory に書き出す。
    返すのは LoadedPhoto.depth の中身
@@ -142,25 +145,12 @@ enum MonoDepthEstimator {
       throw PhotoLoadException(photoURL.lastPathComponent)
     }
     // 推定の入力と、拡大の手がかりの両方に使う写真。向きを直し、書き出す地図の大きさまで縮める
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
-    let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-    let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-    var longSide = DepthMapBuilder.targetLongSide(photoWidth: pixelWidth, photoHeight: pixelHeight)
-    if longSide == 0 {
-      longSide = DepthMapBuilder.maxLongSide
-    }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: longSide,
-    ]
-    guard let guide = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+    guard let guide = DepthMapBuilder.makeGuide(from: source) else {
       throw PhotoLoadException(photoURL.lastPathComponent)
     }
 
     let model = try MonoDepthModel.load()
-    let context = CIContext()
-    let input = try inputBuffer(guide, context: context)
+    let input = try inputBuffer(guide, context: inputContext)
     let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]))
     guard let depthBuffer = output.featureValue(for: "depth")?.imageBufferValue else {
       throw MonoDepthException("モデルが深度を返しませんでした")
@@ -215,26 +205,7 @@ enum MonoDepthEstimator {
     let width = CVPixelBufferGetWidth(buffer)
     let height = CVPixelBufferGetHeight(buffer)
     // 画素の形式（16ビットの浮動小数など）によらずに読めるように、Core Image で Float32 に描いて R だけを使う
-    var rgba = [Float](repeating: 0, count: width * height * 4)
-    let context = CIContext(options: [
-      .workingColorSpace: NSNull(),
-      .outputColorSpace: NSNull(),
-      .workingFormat: NSNumber(value: CIFormat.RGBAf.rawValue),
-    ])
-    rgba.withUnsafeMutableBytes { bytes in
-      context.render(
-        CIImage(cvPixelBuffer: buffer),
-        toBitmap: bytes.baseAddress!,
-        rowBytes: width * 4 * MemoryLayout<Float>.size,
-        bounds: CGRect(x: 0, y: 0, width: width, height: height),
-        format: .RGBAf,
-        colorSpace: nil
-      )
-    }
-    var values = [Float](repeating: .nan, count: width * height)
-    for i in 0..<values.count {
-      values[i] = rgba[i * 4]
-    }
+    let values = DepthMapBuilder.renderRedChannel(CIImage(cvPixelBuffer: buffer), width: width, height: height)
     return DepthMapBuilder.Disparity(
       width: width,
       height: height,

@@ -45,9 +45,17 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
   const multi = useRef(false);
   // 1回目の触りを待っている間の、時計と位置
   const pendingTap = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
-  useEffect(() => () => {
-    if (pendingTap.current) clearTimeout(pendingTap.current.timer);
-  }, []);
+  // 250ms 後のタイマー発火時に、常に最新の onTap を呼ぶ
+  const onTapRef = useRef(onTap);
+  useEffect(() => {
+    onTapRef.current = onTap;
+  }, [onTap]);
+  const clearPendingTap = () => {
+    if (!pendingTap.current) return;
+    clearTimeout(pendingTap.current.timer);
+    pendingTap.current = null;
+  };
+  useEffect(() => clearPendingTap, []);
 
   function setBoth(z: Zoom) {
     liveRef.current = z;
@@ -56,6 +64,7 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
   }
 
   function reset() {
+    clearPendingTap();
     setBoth(noZoom);
   }
 
@@ -122,7 +131,7 @@ export function usePreviewGesture({ width, height, onTap }: Options) {
         }
         const timer = setTimeout(() => {
           pendingTap.current = null;
-          onTap(x, y);
+          onTapRef.current(x, y);
         }, DOUBLE_TAP_MS);
         pendingTap.current = { timer, x, y };
         return;

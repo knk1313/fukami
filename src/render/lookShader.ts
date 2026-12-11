@@ -122,18 +122,18 @@ const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
 
-half3 lookup(half3 c) {
+float3 lookup(float3 c) {
   float n = lutSize - 1.0;
-  float b = clamp(float(c.b), 0.0, 1.0) * n;
+  float b = clamp(c.b, 0.0, 1.0) * n;
   float b0 = floor(b);
   float b1 = min(b0 + 1.0, n);
   float t = b - b0;
   // 層の中の位置。画素の中心（+0.5）を読むので、隣の層の色は混ざらない
-  float x = clamp(float(c.r), 0.0, 1.0) * n + 0.5;
-  float y = clamp(float(c.g), 0.0, 1.0) * n + 0.5;
-  half3 s0 = lut.eval(float2(b0 * lutSize + x, y)).rgb;
-  half3 s1 = lut.eval(float2(b1 * lutSize + x, y)).rgb;
-  return mix(s0, s1, half(t));
+  float x = clamp(c.r, 0.0, 1.0) * n + 0.5;
+  float y = clamp(c.g, 0.0, 1.0) * n + 0.5;
+  float3 s0 = float3(lut.eval(float2(b0 * lutSize + x, y)).rgb);
+  float3 s1 = float3(lut.eval(float2(b1 * lutSize + x, y)).rgb);
+  return mix(s0, s1, t);
 }
 
 // 深度を読む所は、ここだけにする。画像の値を、ピントの計算に使う単位に直す
@@ -236,7 +236,7 @@ float3 glowAt(float2 p) {
     float a = float(i) * 0.785398;
     float2 q = p + float2(cos(a), sin(a)) * radius;
     float3 c = float3(soft.eval(q).rgb);
-    float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float luma = dot(c, LUMA);
     sum += c * smoothstep(HIGHLIGHT_FROM, 1.0, luma);
   }
   // 光は、少し暖かい色でにじませる
@@ -269,18 +269,20 @@ half4 main(float2 p) {
       color = half4(mix(float4(color), bokeh(p, coc), smoothstep(0.5, 1.5, coc)));
     }
   }
-  half a = max(color.a, 0.0001);
-  half3 rgb = color.rgb / a;
+  // 途中の計算は float3 で通し、half との往復による丸め誤差の蓄積を避ける
+  float alpha = float(color.a);
+  float a = max(alpha, 0.0001);
+  float3 rgb = float3(color.rgb) / a;
 
   // ぼけた所には、輪郭を立たせる効果をかけない
   float sharpZone = 1.0 - smoothstep(0.5, 1.5, coc);
 
   // 局所コントラスト：写真と、少しぼかした写真の明るさの差を強める。明るさだけに足すので、色の縁は出ない
   if (clarity > 0.0) {
-    half4 s = soft.eval(p);
-    float3 base = float3(s.rgb / max(s.a, 0.0001));
-    float detail = dot(float3(rgb), LUMA) - dot(base, LUMA);
-    rgb = half3(clamp(float3(rgb) + detail * clarity * CLARITY_GAIN * sharpZone, 0.0, 1.0));
+    float4 s = float4(soft.eval(p));
+    float3 base = s.rgb / max(s.a, 0.0001);
+    float detail = dot(rgb, LUMA) - dot(base, LUMA);
+    rgb = clamp(rgb + detail * clarity * CLARITY_GAIN * sharpZone, 0.0, 1.0);
   }
   // 微細なコントラスト：すぐ隣の画素との明るさの差を、上限を付けて足す。中間の明るさで強く、白と黒では弱い
   if (microContrast > 0.0 && sharpZone > 0.0) {
@@ -290,15 +292,15 @@ half4 main(float2 p) {
     around += dot(float3(photo.eval(p + float2(-r, r)).rgb), LUMA);
     around += dot(float3(photo.eval(p + float2(r, -r)).rgb), LUMA);
     around += dot(float3(photo.eval(p + float2(-r, -r)).rgb), LUMA);
-    float y = dot(float3(rgb), LUMA);
+    float y = dot(rgb, LUMA);
     float detail = clamp((y - around * 0.25) * MICRO_CONTRAST_GAIN, -MICRO_CONTRAST_LIMIT, MICRO_CONTRAST_LIMIT);
     float mid = 1.0 - abs(y * 2.0 - 1.0);
-    rgb = half3(clamp(float3(rgb) + detail * microContrast * sharpZone * (0.3 + 0.7 * mid), 0.0, 1.0));
+    rgb = clamp(rgb + detail * microContrast * sharpZone * (0.3 + 0.7 * mid), 0.0, 1.0);
   }
   // 光のにじみ：LUTを当てる前の光に足す
   if (glow > 0.0) {
     float3 g = glowAt(p) * glow * GLOW_GAIN;
-    rgb = half3(1.0 - (1.0 - float3(rgb)) * (1.0 - clamp(g, 0.0, 1.0)));
+    rgb = 1.0 - (1.0 - rgb) * (1.0 - clamp(g, 0.0, 1.0));
   }
   // 周辺減光：レンズで四隅の光が減るのと同じく、LUTを当てる前の光の量に掛ける。
   // 暗くする段数は、切り出した後の画面の真ん中からの距離 d に対し log2(1 + d²) で増える（四隅で1）。
@@ -307,22 +309,23 @@ half4 main(float2 p) {
     float d = distance(p, float2(frameCx, frameCy)) / max(frameRadius, 1.0);
     float stops = vignette * VIGNETTE_STOPS * log2(1.0 + d * d);
     // sRGB の値は、光の量のおよそ 1/2.2 乗なので、光で 2^-stops は、値で 2^(-stops/2.2)
-    rgb *= half(exp2(-stops / 2.2));
+    rgb *= exp2(-stops / 2.2);
   }
 
-  half3 graded = mix(rgb, lookup(rgb), half(lutStrength));
+  // LUT の効きが0のときは、不要なテクスチャ参照と補間誤差を避けてそのまま通す
+  float3 graded = lutStrength > 0.0 ? mix(rgb, lookup(rgb), lutStrength) : rgb;
 
   // フィルムの粒子：なめらかにつないだ乱数を、細かい粒（多め）と大きい粒のかたまりの2つの大きさで重ねる。
   // 中間より少し暗い所（GRAIN_PEAK）で強く、黒と白に向かって弱く足す
   if (grain > 0.0) {
     float g = grainSize > 2.0 ? grainSize : 2.0;
     float n = valueNoise(p / (g * 0.5)) * 0.6 + valueNoise(p / g + 17.0) * 0.4;
-    float luma = dot(float3(graded), LUMA);
+    float luma = dot(graded, LUMA);
     float fromPeak = luma < GRAIN_PEAK ? (GRAIN_PEAK - luma) / GRAIN_PEAK : (luma - GRAIN_PEAK) / (1.0 - GRAIN_PEAK);
     float amount = grain * GRAIN_MAX * GRAIN_NORMALIZE * (1.0 - 0.6 * fromPeak);
-    graded = clamp(graded + half(n * amount), 0.0, 1.0);
+    graded = clamp(graded + n * amount, 0.0, 1.0);
   }
-  return half4(graded * color.a, color.a);
+  return half4(half3(graded * alpha), color.a);
 }
 `;
 

@@ -8,7 +8,7 @@ import {
 
 import { useStageTheme } from "../theme/stage";
 import { Text } from "./Text";
-import { filledSpan, fractionOf, snapValue, valueFromPosition } from "./sliderMath";
+import { decimalsOf, filledSpan, fractionOf, snapValue, valueFromPosition } from "./sliderMath";
 
 export interface SliderProps {
   label: string;
@@ -40,7 +40,7 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
   const inset = thumb / 2;
   const trackWidth = Math.max(0, width - thumb);
   const [from, to] = filledSpan(value, range, origin);
-  const shown = `${format ? format(value) : value.toFixed(decimals(step))}${unit}`;
+  const shown = `${format ? format(value) : value.toFixed(decimalsOf(step))}${unit}`;
 
   // 横に動かしている間だけ true。最後に知らせた値は、親が描き直す前に同じ値を何度も知らせないために持つ
   const dragging = useRef(false);
@@ -166,9 +166,3 @@ export function Slider({ label, value, min, max, step, unit = "", format, origin
 
 /** 触っただけか、動かしたかを分ける指の動きの幅（px） */
 const SLOP = 8;
-
-function decimals(step: number): number {
-  const text = String(step);
-  const dot = text.indexOf(".");
-  return dot === -1 ? 0 : text.length - dot - 1;
-}

@@ -165,18 +165,12 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     if schedule {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        // 待っている間に、写りを外していたら描かない
+        // 待っている間に写りを外していたら描かない。draw() が描かずに戻ったときも次の映像で描き直せるよう、先に戻しておく
         self.lock.lock()
         let active = self.overlayActive
-        if !active {
-          self.drawScheduled = false
-        }
-        self.lock.unlock()
-        guard active else { return }
-        // draw() が描かずに戻ったときも、次の映像で描き直せるように、先に戻しておく
-        self.lock.lock()
         self.drawScheduled = false
         self.lock.unlock()
+        guard active else { return }
         self.view.isHidden = false
         self.view.draw()
       }

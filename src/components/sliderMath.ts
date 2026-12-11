@@ -37,7 +37,8 @@ export function filledSpan(value: number, range: Pick<SliderRange, "min" | "max"
   return a <= b ? [a, b] : [b, a];
 }
 
-function decimalsOf(n: number): number {
+/** 小数点以下の桁数。値の丸めと、表示の桁数に使う */
+export function decimalsOf(n: number): number {
   const text = String(n);
   const dot = text.indexOf(".");
   return dot === -1 ? 0 : text.length - dot - 1;

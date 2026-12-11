@@ -1,5 +1,5 @@
 import { Canvas, Path } from "@shopify/react-native-skia";
-import { type ComponentRef, type ReactNode, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
 import { Animated, Modal, Pressable, StyleSheet, useWindowDimensions } from "react-native";
 
 import { springConfig } from "../features/motion";
@@ -50,9 +50,13 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
   const [progress] = useState(() => new Animated.Value(0));
   const current = choices.find((c) => c.id === value);
   const [pressScale] = useState(() => new Animated.Value(1));
+  const closing = useRef(false);
   const press = (to: number) => Animated.spring(pressScale, { toValue: to, ...springConfig }).start();
 
+  useEffect(() => () => progress.stopAnimation(), [progress]);
+
   function show() {
+    closing.current = false;
     anchor.current?.measureInWindow((x, y, width, height) => {
       setRect({ x, y, width, height });
       setOpen(true);
@@ -61,7 +65,11 @@ export function PullDownMenu({ choices, value, onChange, fallbackLabel, accessib
     });
   }
   function hide(then?: () => void) {
-    Animated.timing(progress, { toValue: 0, duration: 140, useNativeDriver: true }).start(() => {
+    if (closing.current) return;
+    closing.current = true;
+    Animated.timing(progress, { toValue: 0, duration: 140, useNativeDriver: true }).start(({ finished }) => {
+      closing.current = false;
+      if (!finished) return;
       setOpen(false);
       then?.();
     });

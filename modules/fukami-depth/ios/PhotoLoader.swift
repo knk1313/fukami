@@ -20,32 +20,28 @@ enum PhotoLoader {
     let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
     let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
 
-    // 元の大きさのまま、向きだけを画素に反映する
-    var options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-    ]
-    // 大きさの情報がない写真では、縮めないように元の画像から大きさを読む
-    var longSide = max(pixelWidth, pixelHeight)
-    if longSide == 0, let full = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-      longSide = max(full.width, full.height)
-    }
-    if longSide > 0 {
-      options[kCGImageSourceThumbnailMaxPixelSize] = longSide
-    }
-    guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-      throw PhotoLoadException(url.lastPathComponent)
-    }
-
     let id = UUID().uuidString
     let photoURL = directory.appendingPathComponent("\(id).jpg")
-    try write(upright, to: photoURL, type: UTType.jpeg, quality: 0.95)
+    let width: Int
+    let height: Int
+    let isJpeg = CGImageSourceGetType(source) == (UTType.jpeg.identifier as CFString)
+    // すでに正立した JPEG なら、再圧縮して画質を落とさずにそのまま写す
+    if isJpeg && orientation == .up && pixelWidth > 0 && pixelHeight > 0 {
+      try FileManager.default.copyItem(at: url, to: photoURL)
+      width = pixelWidth
+      height = pixelHeight
+    } else {
+      let upright = try decodeUpright(source: source, orientation: orientation, pixelWidth: pixelWidth, pixelHeight: pixelHeight, name: url.lastPathComponent)
+      // 中間のファイルで色の解像度（4:2:0）や細かいディテールを落とさないよう、最高品質（1.0・4:4:4）で書く
+      try write(upright, to: photoURL, type: UTType.jpeg, quality: 1.0)
+      width = upright.width
+      height = upright.height
+    }
 
     var result: [String: Any] = [
       "uri": photoURL.absoluteString,
-      "width": upright.width,
-      "height": upright.height,
+      "width": width,
+      "height": height,
     ]
     // 深度が壊れていても、色の変換は当てられるように、写真だけを返す
     if let depth = try? extractDepth(source: source, photoURL: url, orientation: orientation, to: directory, id: id) {
@@ -139,19 +135,7 @@ enum PhotoLoader {
       return nil
     }
     // 輪郭の手がかりにする写真。向きを直し、書き出す地図の大きさまで縮める
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
-    let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-    let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-    var longSide = DepthMapBuilder.targetLongSide(photoWidth: pixelWidth, photoHeight: pixelHeight)
-    if longSide == 0 {
-      longSide = DepthMapBuilder.maxLongSide
-    }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: longSide,
-    ]
-    guard let guide = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+    guard let guide = DepthMapBuilder.makeGuide(from: source) else {
       return nil
     }
     return try DepthMapBuilder.write(
@@ -173,6 +157,40 @@ enum PhotoLoader {
       return nil
     }
     return DepthMapBuilder.Disparity.from(depthData)
+  }
+
+  /** 元の大きさのまま、向きを画素に反映して読む */
+  private static func decodeUpright(
+    source: CGImageSource,
+    orientation: CGImagePropertyOrientation,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    name: String
+  ) throws -> CGImage {
+    // すでに正立していれば、サムネイル経路を通さずにそのままフル解像度で読む
+    if orientation == .up {
+      let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+      if let full = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) {
+        return full
+      }
+    }
+    var options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+    ]
+    // 大きさの情報がない写真では、縮めないように元の画像から大きさを読む
+    var longSide = max(pixelWidth, pixelHeight)
+    if longSide == 0, let full = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+      longSide = max(full.width, full.height)
+    }
+    if longSide > 0 {
+      options[kCGImageSourceThumbnailMaxPixelSize] = longSide
+    }
+    guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+      throw PhotoLoadException(name)
+    }
+    return upright
   }
 
   private static func write(_ image: CGImage, to url: URL, type: UTType, quality: Double?) throws {

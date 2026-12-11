@@ -1,5 +1,5 @@
 import type { SkImage } from "@shopify/react-native-skia";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { LoadedPhoto } from "../../modules/fukami-depth";
 import { loadImage, makeSoft, readDepthAt, type LookImages } from "../render/look";
@@ -11,15 +11,22 @@ export type LookImagesState =
   | { status: "ready"; images: LookImages; centerDepth: number | null }
   | { status: "error"; message: string };
 
+type BaseState =
+  | { uri: string; status: "ready"; photo: SkImage; soft: SkImage }
+  | { uri: string; status: "error"; message: string };
+
 /**
- * 写真と深度を Skia の画像にし、少しぼかした写真も作る。写真が変わるたびに作り直す。
+ * 写真と深度を Skia の画像にし、少しぼかした写真も作る。
+ * 写真本体（photo・soft）と深度（depth）を別々に管理し、後から深度を推定したときに
+ * 写真を作り直したり解放済みの画像を参照したりしないようにする。
  * photo が null の間（RAWの現像などが、まだ終わっていない間）は、読み込み中として返す
  */
 export function useLookImages(photo: LoadedPhoto | null): LookImagesState {
-  // どの写真の結果かを一緒に持ち、写真が変わったら、作り直すまでは読み込み中として返す
-  const [result, setResult] = useState<{ uri: string; state: LookImagesState } | null>(null);
+  const [base, setBase] = useState<BaseState | null>(null);
+  const [depthState, setDepthState] = useState<{ uri: string; image: SkImage | null } | null>(null);
   const uri = photo?.uri ?? null;
   const depthMap = photo?.depth;
+  const depthUri = depthMap?.uri ?? null;
 
   useEffect(() => {
     if (uri === null) return;
@@ -29,35 +36,60 @@ export function useLookImages(photo: LoadedPhoto | null): LookImagesState {
     const release = () => {
       for (const image of made.splice(0)) image.dispose();
     };
-    const finish = (state: LookImagesState) => {
-      // 作っている途中で写真が変わったときは、作り終えた画像も捨てる
+    const finish = (next: BaseState) => {
       if (cancelled) release();
-      else setResult({ uri, state });
+      else setBase(next);
     };
     (async () => {
       const image = await loadImage(uri);
       made.push(image);
-      let depth: SkImage | null = null;
-      if (depthMap) {
-        // 深度だけ読めなくても、色の変換は当てられるようにする
-        depth = await loadImage(depthMap.uri).catch(() => null);
-        if (depth) made.push(depth);
-      }
       const soft = makeSoft(image);
       made.push(soft);
-      const depthScale = depthScaleFor(depthMap);
-      const center = depth ? readDepthAt(depth, image, image.width() / 2, image.height() / 2) : null;
-      const centerDepth = center === null ? null : depthUnit(center, depthScale);
-      finish({ status: "ready", images: { photo: image, soft, depth, depthScale }, centerDepth });
+      finish({ uri, status: "ready", photo: image, soft });
     })().catch((error: unknown) => {
-      finish({ status: "error", message: error instanceof Error ? error.message : String(error) });
+      finish({ uri, status: "error", message: error instanceof Error ? error.message : String(error) });
     });
     return () => {
       cancelled = true;
-      // 写真が変わると、この hook は作り直すまで読み込み中を返すので、古い画像はもう描かれない
       release();
     };
-  }, [uri, depthMap]);
+  }, [uri]);
 
-  return result && result.uri === uri ? result.state : { status: "loading" };
+  useEffect(() => {
+    if (depthUri === null) return;
+    let cancelled = false;
+    let loaded: SkImage | null = null;
+    const release = () => {
+      loaded?.dispose();
+      loaded = null;
+    };
+    // 深度だけ読めなくても、色の変換は当てられるようにする
+    loadImage(depthUri)
+      .catch(() => null)
+      .then((image) => {
+        if (cancelled) {
+          image?.dispose();
+          return;
+        }
+        loaded = image;
+        setDepthState({ uri: depthUri, image });
+      });
+    return () => {
+      cancelled = true;
+      release();
+    };
+  }, [depthUri]);
+
+  const depthScale = useMemo(() => depthScaleFor(depthMap), [depthMap]);
+
+  return useMemo<LookImagesState>(() => {
+    if (uri === null || !base || base.uri !== uri) return { status: "loading" };
+    if (base.status === "error") return { status: "error", message: base.message };
+    // 深度の読み込みが今の depthUri とそろうまで待つ（解放済みの深度画像や、ぼけなしの一瞬のちらつきを防ぐ）
+    if (depthUri !== null && depthState?.uri !== depthUri) return { status: "loading" };
+    const depth = depthUri === null ? null : (depthState?.image ?? null);
+    const center = depth ? readDepthAt(depth, base.photo, base.photo.width() / 2, base.photo.height() / 2) : null;
+    const centerDepth = center === null ? null : depthUnit(center, depthScale);
+    return { status: "ready", images: { photo: base.photo, soft: base.soft, depth, depthScale }, centerDepth };
+  }, [uri, base, depthState, depthUri, depthScale]);
 }
