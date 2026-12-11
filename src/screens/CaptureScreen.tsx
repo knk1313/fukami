@@ -4,7 +4,9 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import FukamiDepth, {
   DepthCameraView,
+  type CameraPosition,
   type CameraStatusEvent,
+  type FlashMode,
   type DepthCameraViewRef,
   type LoadedPhoto,
   type RawFormat,
@@ -18,6 +20,7 @@ import { Shutter } from "../components/Shutter";
 import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import type { IconName } from "../components/Icon";
+import { aspectRatio, type CaptureAspect, fitPortrait, needsCrop, nextZoom, timerSeconds, zoomLabel } from "../features/captureAspect";
 import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
 import { kindOfLook, type LookKind, lookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
@@ -46,15 +49,13 @@ export interface CaptureScreenProps {
 }
 
 /**
- * ファインダーの範囲。選んだフィルターが切り出す比（長い辺 ÷ 短い辺）なら、その縦長の四角を、箱の中に収まる最大の大きさで真ん中に置く。
- * 余った所は黒帯になる。切り出さないときは、箱いっぱい。向きは、アプリが縦向きだけなので、縦長で決める
+ * ファインダーの範囲。撮る縦横比で箱の真ん中を切り、さらに選んだフィルターが切り出す比で切る（どちらも縦長）。
+ * 余った所は黒帯になる。4:3 で切り出さないフィルターなら、箱いっぱい
  */
-function viewfinderRect(box: { width: number; height: number }, lookId: string | null) {
-  const ratio = cropRatio(lookPresets.find((p) => p.id === lookId)?.effects.crop ?? null);
-  if (ratio === null) return { left: 0, top: 0, width: box.width, height: box.height };
-  const height = Math.min(box.height, box.width * ratio);
-  const width = height / ratio;
-  return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
+function viewfinderRect(box: { width: number; height: number }, aspect: CaptureAspect, lookId: string | null) {
+  const full = { left: 0, top: 0, width: box.width, height: box.height };
+  const shot = needsCrop(aspect) ? fitPortrait(full, aspectRatio(aspect)) : full;
+  return fitPortrait(shot, cropRatio(lookPresets.find((p) => p.id === lookId)?.effects.crop ?? null));
 }
 
 /** ファインダーの枠を、切り出しが変わるとき、バネで滑らかに広げ縮めする。最初の1回は、動かさずに合わせる */
@@ -95,6 +96,10 @@ type CameraState =
       pointOfInterest: boolean;
       /** ファインダーに写りを当てられるか */
       lutSupported: boolean;
+      /** 選べる表示の倍率 */
+      zoomOptions: number[];
+      /** 選べるフラッシュ */
+      flashModes: FlashMode[];
     }
   | { status: "error"; message: string };
 
@@ -117,11 +122,7 @@ const guideOptions = [
   { value: NO_GUIDE_ID, accessibilityLabel: "なし", icon: GUIDE_ICONS.none },
 ];
 
-/**
- * まだ fukami にない機能の、見た目だけのボタン（ズーム、カメラの切り替え、タイマー、フラッシュ、縦横比）。
- * 選んだ見た目は変わるが、撮る写真には何も効かない（docs/capture.md）
- */
-const ZOOMS = ["1×", "2×", "0.5×"] as const;
+/** 設定（右上の歯車）の道具：タイマー、フラッシュ、縦横比（docs/capture.md） */
 type Tool = "timer" | "flash" | "aspect";
 const TOOLS: { value: Tool; accessibilityLabel: string; icon: IconName; options: { value: string; label: string; accessibilityLabel: string }[] }[] = [
   {
@@ -181,11 +182,15 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const [guideOpen, setGuideOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("default");
   const [kind, setKind] = useState<LookKind>(() => kindOfLook(initialLookId ?? null));
-  // 見た目だけのボタンの状態
-  const [zoom, setZoom] = useState(0);
-  const [front, setFront] = useState(false);
+  // ズーム（表示の倍率）と、カメラの向き
+  const [zoom, setZoom] = useState(1);
+  const [position, setPosition] = useState<CameraPosition>("back");
   const [tool, setTool] = useState<Tool>("aspect");
   const [toolValues, setToolValues] = useState<Record<Tool, string>>({ timer: "off", flash: "off", aspect: "4:3" });
+  const aspect = toolValues.aspect as CaptureAspect;
+  const flash = toolValues.flash as FlashMode;
+  // タイマーの残りの秒数。数えていないときは null。数えている間にシャッターを押すと、やめる
+  const [countdown, setCountdown] = useState<number | null>(null);
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
   const [box, setBox] = useState({ width: 0, height: 0 });
   const { width: windowWidth } = useWindowDimensions();
@@ -209,6 +214,13 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     const timer = setTimeout(warmViewfinderLuts, 800);
     return () => clearTimeout(timer);
   }, []);
+
+  // 隠れたら、数えているタイマーをやめる（描く途中で、前の active と比べて戻す）
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active) setCountdown(null);
+  }
 
   useEffect(() => {
     if (!focusMark || focusMark.locked) return;
@@ -243,7 +255,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   // ロックのボタン：固定していなければ、最後に合わせた所（なければ映している枠の真ん中）で固定する。固定していれば外す。
   // 座標は、触ったときと同じく、映している枠（切り出すフィルターでは、箱より小さい）の左上から測る
   function toggleLock() {
-    const rect = viewfinderRect(box, lookId);
+    const rect = viewfinderRect(box, aspect, lookId);
     const p = lastFocus.current ?? { x: rect.width / 2, y: rect.height / 2 };
     focusAtPoint(p.x, p.y, !locked);
   }
@@ -267,7 +279,10 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       const shot = await cameraRef.current?.takePictureAsync();
       if (!shot) return null;
       // RAWで撮れたときは、RAWを現像した写真を元にし、普通の写真からは深度だけを取る（docs/raw.md）
-      const load = shot.rawUri ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri) : FukamiDepth.loadPhotoAsync(shot.uri);
+      const loaded = shot.rawUri ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri) : FukamiDepth.loadPhotoAsync(shot.uri);
+      // 4:3 でない縦横比は、読み込んだ写真と深度を、真ん中から切る（撮った時の縦横比を、撮る前に決めておく）
+      const ratio = aspectRatio(aspect);
+      const load = needsCrop(aspect) ? loaded.then((photo) => FukamiDepth.cropPhotoAsync(photo, ratio)) : loaded;
       if (__DEV__) {
         // 実機で、どの深度をどの大きさで使えたかを確かめるため（docs/depth.md）
         load.then((loaded) => console.log("[fukami] depth", loaded.depth ?? "なし"), () => {});
@@ -286,16 +301,55 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       return { placeholderUri: shot.uri, load, notice };
     });
 
+  // タイマーを数え、0 になったら撮る。1秒ずつ減らす
+  useEffect(() => {
+    if (countdown === null) return;
+    const timer = setTimeout(() => {
+      if (countdown <= 1) {
+        setCountdown(null);
+        capture();
+      } else {
+        setCountdown(countdown - 1);
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+    // capture は描くたびに作り直すが、数えている間に変わる値（縦横比など）は、撮る時のものを使えばよい
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdown]);
+
+  // シャッター：タイマーがあれば数え始め、数えている間にもう一度押すとやめる
+  function shutter() {
+    if (countdown !== null) {
+      setCountdown(null);
+      return;
+    }
+    const seconds = timerSeconds(toolValues.timer);
+    if (seconds > 0) setCountdown(seconds);
+    else capture();
+  }
+
+  // カメラの向きを変える。つなぎ直す間は撮れないので、届くまで準備中にする。倍率は 1× に戻す
+  function flip() {
+    setPosition((p) => (p === "back" ? "front" : "back"));
+    setZoom(1);
+    setStatus(null);
+    setFocusMark(null);
+    lastFocus.current = null;
+    setCamera({ status: "starting" });
+  }
+
   const pick = () =>
     run("pick", async () => {
       const uri = await pickPhotoUri();
       return uri ? { placeholderUri: uri, load: FukamiDepth.loadPhotoAsync(uri) } : null;
     });
-  const frame = useAnimatedRect(viewfinderRect(box, lookId));
-  // フィルターで映す枠が変わったら、前に合わせた所は枠の中の同じ場所を指さないので、忘れる
+  const frame = useAnimatedRect(viewfinderRect(box, aspect, lookId));
+  // フィルターや縦横比で映す枠が変わったら、前に合わせた所は枠の中の同じ場所を指さないので、忘れる
   useEffect(() => {
     lastFocus.current = null;
-  }, [lookId]);
+  }, [lookId, aspect]);
+  const zoomOptions = camera.status === "ready" ? camera.zoomOptions : [1];
+  const flashModes = camera.status === "ready" ? camera.flashModes : [];
   const shownLook = lookId && lookId !== NO_LOOK_ID ? lookName(lookId) : "";
   const cameraBlocked = !hasCamera || camera.status !== "ready";
 
@@ -310,7 +364,12 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         <View style={{ width: theme.control.sm }} />
         <OptionRow
           key={`options-${tool}`}
-          items={current.options}
+          // フラッシュは、カメラが光らせられないもの（前面のカメラなど）を押せなくする
+          items={
+            tool === "flash"
+              ? current.options.map((o) => ({ ...o, disabled: o.value !== "off" && camera.status === "ready" && !flashModes.includes(o.value as FlashMode) }))
+              : current.options
+          }
           value={toolValues[tool]}
           onChange={(v) => setToolValues((s) => ({ ...s, [tool]: v }))}
           accessibilityLabel={current.accessibilityLabel}
@@ -359,8 +418,19 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     optionRow = (
       <View key="main" style={[styles.row, { gap: theme.control.rowGap }]}>
         <ControlButton icon="filters" accessibilityLabel="フィルター" onPress={() => setMode("presets")} disabled={!hasCamera} />
-        <ControlButton label={ZOOMS[zoom]} accessibilityLabel="ズーム" onPress={() => setZoom((z) => (z + 1) % ZOOMS.length)} />
-        <ControlButton icon="flip" accessibilityLabel="カメラを切り替える" selected={front} onPress={() => setFront((f) => !f)} />
+        <ControlButton
+          label={zoomLabel(zoom)}
+          accessibilityLabel="ズーム"
+          onPress={() => setZoom((z) => nextZoom(z, zoomOptions))}
+          disabled={cameraBlocked || zoomOptions.length < 2}
+        />
+        <ControlButton
+          icon="flip"
+          accessibilityLabel="カメラを切り替える"
+          selected={position === "front"}
+          onPress={flip}
+          disabled={cameraBlocked || busy !== null || countdown !== null}
+        />
       </View>
     );
   }
@@ -393,6 +463,9 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               ref={cameraRef}
               style={StyleSheet.absoluteFill}
               active={active}
+              position={position}
+              zoom={zoom}
+              flash={flash}
               onCameraReady={({ nativeEvent }) => {
                 // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、こちらの記録も戻す
                 rawSkipped.current = null;
@@ -402,7 +475,11 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
                   rawFormat: nativeEvent.rawFormat,
                   pointOfInterest: nativeEvent.pointOfInterest,
                   lutSupported: nativeEvent.viewfinderLutSupported,
+                  zoomOptions: nativeEvent.zoomOptions,
+                  flashModes: nativeEvent.flashModes,
                 });
+                // つないだカメラで選べない倍率なら、1× に戻す
+                if (!nativeEvent.zoomOptions.includes(zoom)) setZoom(1);
               }}
               viewfinderLut={lut}
               onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
@@ -454,6 +531,13 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
             <Spinner />
           </View>
         ) : null}
+        {countdown !== null ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
+            <Text accessibilityLiveRegion="assertive" style={{ color: theme.control.foreground, fontSize: theme.control.countdownSize, fontWeight: theme.fontWeight.semibold }}>
+              {countdown}
+            </Text>
+          </View>
+        ) : null}
         <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
           {locked ? <Capsule>AE/AF Lock</Capsule> : null}
         </View>
@@ -487,7 +571,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
           disabled={busy !== null}
           pending={busy === "pick"}
         />
-        <Shutter onPress={capture} disabled={cameraBlocked || busy !== null} pending={busy === "capture"} />
+        <Shutter onPress={shutter} disabled={cameraBlocked || busy !== null} pending={busy === "capture"} />
         <ControlButton
           size="md"
           icon="lock"

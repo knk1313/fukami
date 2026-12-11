@@ -20,6 +20,11 @@ public class FukamiDepthModule: Module {
       return try PhotoLoader.loadRaw(rawURL: rawUri, processedURL: processedUri, into: try FukamiFiles.directory())
     }
 
+    // 読み込んだ写真（loadPhotoAsync などが返したもの）を、縦横比 ratio（長い辺 ÷ 短い辺）に真ん中から切る。深度も同じ範囲で切る
+    AsyncFunction("cropPhotoAsync") { (photo: [String: Any], ratio: Double) -> [String: Any] in
+      return try PhotoCropper.crop(photo, ratio: ratio, into: try FukamiFiles.directory())
+    }
+
     // 写真から深度を推定するモデル（docs/mono-depth.md）。ready は落としてある、missing はまだ落としていない
     Function("monoDepthModelStatus") { () -> String in
       return MonoDepthModel.isReady() ? "ready" : "missing"
@@ -46,6 +51,21 @@ public class FukamiDepthModule: Module {
       // ファインダーに当てる写り（docs/capture.md）。null なら当てない
       Prop("viewfinderLut") { (view: FukamiDepthCameraView, value: ViewfinderLut?) in
         view.setViewfinderLut(value)
+      }
+
+      // 使うカメラの向き（"back" か "front"）。変わると、カメラをつなぎ直し、onCameraReady をもう一度送る
+      Prop("position") { (view: FukamiDepthCameraView, value: String?) in
+        view.setPosition(value ?? "back")
+      }
+
+      // 表示の倍率（1× が広角、0.5× が超広角）。選べる倍率は onCameraReady の zoomOptions
+      Prop("zoom") { (view: FukamiDepthCameraView, value: Double?) in
+        view.setZoom(value ?? 1)
+      }
+
+      // 撮るときのフラッシュ（"off"、"auto"、"on"）。選べるものは onCameraReady の flashModes
+      Prop("flash") { (view: FukamiDepthCameraView, value: String?) in
+        view.setFlash(value ?? "off")
       }
 
       // 触った場所にピントと露出を合わせる。lock なら合わせた後で固定する

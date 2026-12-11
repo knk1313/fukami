@@ -1,0 +1,62 @@
+/** 撮る画面で選ぶ縦横比（docs/capture.md）。4:3 はセンサーのまま、ほかは撮った後で真ん中から切る */
+export const CAPTURE_ASPECTS = ["4:3", "16:9", "2:1", "1:1"] as const;
+export type CaptureAspect = (typeof CAPTURE_ASPECTS)[number];
+
+/** 長い辺 ÷ 短い辺 */
+export function aspectRatio(aspect: CaptureAspect): number {
+  switch (aspect) {
+    case "4:3":
+      return 4 / 3;
+    case "16:9":
+      return 16 / 9;
+    case "2:1":
+      return 2;
+    case "1:1":
+      return 1;
+  }
+}
+
+/** 撮った写真を切るか。4:3 はセンサーの比なので切らない */
+export function needsCrop(aspect: CaptureAspect): boolean {
+  return aspect !== "4:3";
+}
+
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * rect の中に、長い辺 ÷ 短い辺が ratio の縦長の四角を、真ん中に最大の大きさで置く。
+ * 写真の切り方（src/render/lookShader.ts の cropRect）と同じく、比より細長ければ縦を、そうでなければ横を切り縮める。
+ * ratio が null なら rect のまま
+ */
+export function fitPortrait(rect: Rect, ratio: number | null): Rect {
+  if (ratio === null || rect.width <= 0 || rect.height <= 0) return rect;
+  if (rect.height / rect.width > ratio) {
+    const height = rect.width * ratio;
+    return { left: rect.left, top: rect.top + (rect.height - height) / 2, width: rect.width, height };
+  }
+  const width = rect.height / ratio;
+  return { left: rect.left + (rect.width - width) / 2, top: rect.top, width, height: rect.height };
+}
+
+/** タイマーの秒数。off は 0 */
+export function timerSeconds(value: string): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** ズームの次の倍率。options の並び（1、2、0.5 の順）で回す。今の倍率が options になければ先頭 */
+export function nextZoom(current: number, options: readonly number[]): number {
+  if (options.length === 0) return 1;
+  const i = options.indexOf(current);
+  return options[(i + 1) % options.length];
+}
+
+/** ズームのボタンの文字（「1×」「0.5×」） */
+export function zoomLabel(zoom: number): string {
+  return `${zoom}×`;
+}

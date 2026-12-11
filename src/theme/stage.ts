@@ -86,6 +86,8 @@ export interface StageTheme {
     labelSize: number;
     /** 右上の状態や、札の文字 */
     statusSize: number;
+    /** タイマーの残りの秒数。ファインダーの真ん中に大きく出す */
+    countdownSize: number;
     /** 列のボタンの間 */
     rowGap: number;
     /** 横に送る列の、端を薄くする幅 */
@@ -158,6 +160,7 @@ const STAGE_THEME: StageTheme = {
     md: 56,
     labelSize: 13,
     statusSize: 11,
+    countdownSize: 96,
     rowGap: 10,
     edgeFade: 40,
     rings: {

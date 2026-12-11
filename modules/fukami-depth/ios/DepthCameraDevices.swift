@@ -1,6 +1,6 @@
 import AVFoundation
 
-/** 深度を取るのに使う背面のカメラを選ぶ */
+/** 深度を取るのに使うカメラを選ぶ（背面と前面） */
 enum DepthCameraDevices {
   struct Choice {
     let device: AVCaptureDevice
@@ -25,6 +25,22 @@ enum DepthCameraDevices {
       if let device = session.devices.first(where: { $0.deviceType == type }), hasDepthFormat(device) {
         return Choice(device: device, supportsDepth: true)
       }
+    }
+    if let wide = session.devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) {
+      return Choice(device: wide, supportsDepth: false)
+    }
+    return nil
+  }
+
+  /** 前面のカメラ。深度の取れる TrueDepth を先に、なければ深度なしの広角 */
+  static func bestFrontCamera() -> Choice? {
+    let session = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [.builtInTrueDepthCamera, .builtInWideAngleCamera],
+      mediaType: .video,
+      position: .front
+    )
+    if let trueDepth = session.devices.first(where: { $0.deviceType == .builtInTrueDepthCamera }), hasDepthFormat(trueDepth) {
+      return Choice(device: trueDepth, supportsDepth: true)
     }
     if let wide = session.devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) {
       return Choice(device: wide, supportsDepth: false)

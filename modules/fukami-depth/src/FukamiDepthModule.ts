@@ -12,6 +12,11 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
    * 普通の写真とRAWのファイルは、終わったら消す
    */
   loadRawPhotoAsync(rawUri: string, processedUri: string): Promise<LoadedPhoto>;
+  /**
+   * 読み込んだ写真を、長い辺 ÷ 短い辺が ratio になるように真ん中から切る。深度も同じ範囲で切る。iOS だけにある。
+   * 元のファイルは消す
+   */
+  cropPhotoAsync(photo: LoadedPhoto, ratio: number): Promise<LoadedPhoto>;
   /** 写真から深度を推定するモデルの状態（docs/mono-depth.md） */
   monoDepthModelStatus(): MonoDepthModelStatus;
   /** 推定のモデル（約50MB）を落とし、端末の中でコンパイルする。iOS だけにある。写真は送らない */

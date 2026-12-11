@@ -2,7 +2,7 @@ import AVFoundation
 import ExpoModulesCore
 
 /**
- 深度つきで撮るカメラの画面。背面のカメラだけを使い、縦向きで撮る。
+ 深度つきで撮るカメラの画面。背面と前面のカメラを切り替えられ、縦向きで撮る（docs/capture.md）。
  撮った写真のJPEGには、深度（取れるカメラなら）が埋め込まれる。埋め込みは8ビットに縮められることがあるので、
  浮動小数の深度を写真の隣にも残す（DepthSidecar）。取り出すのは PhotoLoader の仕事。
  RAWで撮れるカメラでは、RAW（DNG）と普通の写真（JPEG）を1回で一緒に撮る。写真の元はRAWにし、普通の写真は深度を取るためだけに使う（docs/raw.md）
@@ -32,6 +32,14 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var controls = CameraControlState()
   /** ファインダーに写りを当てるための映像を、セッションにつなげたか */
   private var viewfinderConnected = false
+  /** つないでいるカメラの入力。切り替えるときに外す */
+  private var input: AVCaptureDeviceInput?
+  /** 使うカメラの向き。JS の position で変わる */
+  private var position: AVCaptureDevice.Position = .back
+  /** 表示の倍率（1× が広角）。JS の zoom で変わる */
+  private var zoom: Double = 1
+  /** 撮るときのフラッシュ。JS の flash で変わる。カメラが受け付けないときは光らせない */
+  private var flashMode: AVCaptureDevice.FlashMode = .off
 
   /** 撮るRAWの形式 */
   private struct RawChoice {
@@ -145,6 +153,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       } else if let device = self.device {
         // 画面に戻ってきたとき。止めている間に、ほかのアプリがカメラの設定を変えていることがあるので、当て直す
         CameraControls.applyAll(device, self.controls)
+        self.applyZoom(device)
         self.emitStatus()
       }
       if !self.session.isRunning {
@@ -153,29 +162,47 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
   }
 
-  /** sessionQueue の上で呼ぶ */
+  /**
+   sessionQueue の上で呼ぶ。position のカメラをつなぎ、深度・RAW・ファインダーの写りを選び直す。
+   カメラを切り替えるときも、これを呼び直す（前のカメラと、ファインダーの映像の出力は外してから、つなぎ直す）
+   */
   private func configure() -> Bool {
-    guard let choice = DepthCameraDevices.bestBackCamera() else {
-      emitError("The back camera wasn’t found")
+    let front = position == .front
+    guard let choice = front ? DepthCameraDevices.bestFrontCamera() : DepthCameraDevices.bestBackCamera() else {
+      emitError(front ? "The front camera wasn’t found" : "The back camera wasn’t found")
       return false
     }
     session.beginConfiguration()
     session.sessionPreset = .photo
+    if let input {
+      session.removeInput(input)
+      self.input = nil
+    }
+    // 映像の出力をつなぐと深度やRAWを出せなくなるかは、カメラごとに違うので、外してから確かめ直す
+    if viewfinderConnected {
+      session.removeOutput(viewfinder.output)
+      viewfinderConnected = false
+    }
     do {
       let input = try AVCaptureDeviceInput(device: choice.device)
-      guard session.canAddInput(input), session.canAddOutput(photoOutput) else {
+      let needsOutput = !session.outputs.contains(photoOutput)
+      guard session.canAddInput(input), !needsOutput || session.canAddOutput(photoOutput) else {
         session.commitConfiguration()
         emitError("Couldn’t set up the camera")
         return false
       }
       session.addInput(input)
-      session.addOutput(photoOutput)
+      self.input = input
+      if needsOutput {
+        session.addOutput(photoOutput)
+      }
     } catch {
       session.commitConfiguration()
       emitError("Couldn’t open the camera: \(error.localizedDescription)")
       return false
     }
     // 深度とRAWを出せるかは、入力と出力をつないだ後でないとわからない
+    rawFailure = nil
     configureDepthAndRaw()
     connectViewfinder()
     if depthEnabled {
@@ -185,8 +212,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     session.commitConfiguration()
     configured = true
     device = choice.device
+    // 触って合わせた所と固定は、前のカメラのものなので忘れる
+    controls = CameraControlState()
     // 設定が終わる前に JS から届いた指定を、ここでまとめて当てる
     CameraControls.applyAll(choice.device, controls)
+    applyZoom(choice.device)
     let pointOfInterest = CameraControls.pointOfInterestSupported(choice.device)
 
     let enabled = depthEnabled
@@ -194,6 +224,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let deviceName = choice.device.localizedName
     let depthFormat = depthEnabled ? Self.describe(choice.device.activeDepthDataFormat) : nil
     let viewfinderSupported = viewfinderConnected
+    let zoomOptions = Self.zoomOptions(choice.device)
+    let flashModes = photoOutput.supportedFlashModes.map { $0 == .on ? "on" : $0 == .auto ? "auto" : "off" }
+    let positionName = front ? "front" : "back"
+    emitStatus()
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
         Self.setPortrait(connection)
@@ -204,6 +238,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "device": deviceName,
         "pointOfInterest": pointOfInterest,
         "viewfinderLutSupported": viewfinderSupported,
+        "position": positionName,
+        "zoomOptions": zoomOptions,
+        "flashModes": flashModes,
       ]
       if let depthFormat {
         event["depthFormat"] = depthFormat
@@ -211,6 +248,81 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       self?.onCameraReady(event)
     }
     return true
+  }
+
+  /** 使うカメラの向き（"back" か "front"）。変わったら、カメラをつなぎ直す */
+  func setPosition(_ value: String) {
+    let next: AVCaptureDevice.Position = value == "front" ? .front : .back
+    sessionQueue.async { [weak self] in
+      guard let self, next != self.position else { return }
+      self.position = next
+      // まだ設定していなければ、最初の設定で next のカメラが選ばれる
+      guard self.configured else { return }
+      _ = self.configure()
+    }
+  }
+
+  /** 表示の倍率（1× が広角、0.5× が超広角）。カメラが受け付ける範囲に収めて当てる */
+  func setZoom(_ value: Double) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.zoom = value
+      if let device = self.device {
+        self.applyZoom(device)
+      }
+    }
+  }
+
+  /** 撮るときのフラッシュ（"off"、"auto"、"on"） */
+  func setFlash(_ value: String) {
+    let mode: AVCaptureDevice.FlashMode = value == "on" ? .on : value == "auto" ? .auto : .off
+    sessionQueue.async { [weak self] in
+      self?.flashMode = mode
+    }
+  }
+
+  /** sessionQueue の上で呼ぶ。zoom を、カメラの videoZoomFactor に直して当てる */
+  private func applyZoom(_ device: AVCaptureDevice) {
+    let factor = min(max(CGFloat(zoom) * Self.wideZoomFactor(device), device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+    do {
+      try device.lockForConfiguration()
+      defer { device.unlockForConfiguration() }
+      try FukamiObjC.tryBlock {
+        device.videoZoomFactor = factor
+      }
+    } catch {
+      // 受け付けないときは、今の倍率のまま撮る
+    }
+  }
+
+  /**
+   表示の 1×（広角）に当たる videoZoomFactor。超広角を含む仮想のカメラでは、倍率 1 が超広角なので、広角へ切り替わる倍率になる
+   */
+  private static func wideZoomFactor(_ device: AVCaptureDevice) -> CGFloat {
+    if #available(iOS 18.0, *) {
+      let multiplier = device.displayVideoZoomFactorMultiplier
+      if multiplier > 0 {
+        return 1 / multiplier
+      }
+    }
+    if device.isVirtualDevice, device.constituentDevices.first?.deviceType == .builtInUltraWideCamera,
+      let factor = device.virtualDeviceSwitchOverVideoZoomFactors.first
+    {
+      return CGFloat(truncating: factor)
+    }
+    return 1
+  }
+
+  /**
+   選べる表示の倍率（1×、2×、0.5× のうち、今の設定で受け付けるもの）。
+   深度を出しているときは、超広角に切り替わらないことがあり、そのときは 0.5× を出さない
+   */
+  private static func zoomOptions(_ device: AVCaptureDevice) -> [Double] {
+    let base = wideZoomFactor(device)
+    return [1, 2, 0.5].filter { value in
+      let factor = CGFloat(value) * base
+      return factor >= device.minAvailableVideoZoomFactor - 0.001 && factor <= device.maxAvailableVideoZoomFactor + 0.001
+    }
   }
 
   /**
@@ -289,6 +401,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     }
     if let connection = output.connection(with: .video) {
       Self.setPortrait(connection)
+      // 前面のカメラは、いつものファインダーと同じく、鏡に映したように左右を返して見せる
+      if connection.isVideoMirroringSupported {
+        connection.automaticallyAdjustsVideoMirroring = false
+        connection.isVideoMirrored = position == .front
+      }
       // 写りもゼブラもヒストグラムも使わないときは、映像を止めて電池を使わない
       connection.isEnabled = viewfinder.needsFrames
     }
@@ -451,6 +568,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
           made.isDepthDataFiltered = true
         }
         made.photoQualityPrioritization = .balanced
+        if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
+          made.flashMode = self.flashMode
+        }
         id = made.uniqueID
         self.pending[made.uniqueID] = PendingCapture(promise: promise, usedRaw: raw != nil, rawSkipped: rawSkipped)
         self.photoOutput.capturePhoto(with: made, delegate: self)

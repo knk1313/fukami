@@ -78,7 +78,19 @@ export interface CameraReadyEvent {
    * 映像の出力をつなぐと深度やRAWで撮れなくなる機種などでは false
    */
   viewfinderLutSupported: boolean;
+  /** 使っているカメラの向き */
+  position: CameraPosition;
+  /** 選べる表示の倍率（1、2、0.5 のうち、このカメラと今の設定で受け付けるもの）。1 が広角 */
+  zoomOptions: number[];
+  /** 選べるフラッシュ。光らないカメラでは ["off"] だけか、空 */
+  flashModes: FlashMode[];
 }
+
+/** カメラの向き */
+export type CameraPosition = "back" | "front";
+
+/** 撮るときのフラッシュ */
+export type FlashMode = "off" | "auto" | "on";
 
 export interface CameraErrorEvent {
   message: string;
@@ -95,6 +107,12 @@ export interface DepthCameraViewProps {
   active?: boolean;
   /** ファインダーに当てる写り（LUT）。null なら当てない（docs/capture.md） */
   viewfinderLut?: ViewfinderLut | null;
+  /** 使うカメラの向き。省くと back。変えると、カメラをつなぎ直して onCameraReady がもう一度届く */
+  position?: CameraPosition;
+  /** 表示の倍率（1 が広角）。onCameraReady の zoomOptions から選ぶ。省くと 1 */
+  zoom?: number;
+  /** 撮るときのフラッシュ。カメラが受け付けないときは光らせない。省くと off */
+  flash?: FlashMode;
   /** 長押しで固定しているか。触って合わせたときと、カメラを立ち上げ直したときに届く */
   onCameraStatus?: (event: { nativeEvent: CameraStatusEvent }) => void;
 }
