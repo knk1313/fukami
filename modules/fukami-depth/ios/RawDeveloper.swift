@@ -40,13 +40,13 @@ enum RawDeveloper {
       let library = Bundle(url: url)?.url(forResource: "default", withExtension: "metallib"),
       let data = try? Data(contentsOf: library)
     else {
-      NSLog("[fukami] FukamiDepthKernels の default.metallib が見つかりません")
+      NSLog("[fukami] default.metallib for FukamiDepthKernels was not found")
       return nil
     }
     do {
       return try CIColorKernel(functionName: "fukamiShoulder", fromMetalLibraryData: data)
     } catch {
-      NSLog("[fukami] fukamiShoulder のカーネルを読めません: %@", String(describing: error))
+      NSLog("[fukami] Couldn’t load the fukamiShoulder kernel: %@", String(describing: error))
       return nil
     }
   }()

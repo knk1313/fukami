@@ -24,16 +24,16 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "深度の入った写真を選んで、仕上げるために使います。写真は端末の外に送りません。",
-          "cameraPermission": "深度つきの写真を撮るために使います。写真は端末の外に送りません。",
+          "photosPermission": "Used to pick photos with depth and finish them. Photos never leave your device.",
+          "cameraPermission": "Used to take photos with depth. Photos never leave your device.",
           "microphonePermission": false
         }
       ],
       [
         "expo-media-library",
         {
-          "photosPermission": "深度の入った写真を選んで、仕上げるために使います。写真は端末の外に送りません。",
-          "savePhotosPermission": "仕上げた写真を、写真に新しく保存するために使います。元の写真は書き換えません。",
+          "photosPermission": "Used to pick photos with depth and finish them. Photos never leave your device.",
+          "savePhotosPermission": "Used to save finished photos as new photos. Your originals are never changed.",
           "granularPermissions": ["photo"]
         }
       ]

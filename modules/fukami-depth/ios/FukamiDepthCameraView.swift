@@ -127,11 +127,11 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         if granted {
           self?.startSession()
         } else {
-          self?.emitError("カメラの使用が許可されていません。設定のアプリから許可してください")
+          self?.emitError("Camera access is turned off. Turn it on in the Settings app.")
         }
       }
     default:
-      emitError("カメラの使用が許可されていません。設定のアプリから許可してください")
+      emitError("Camera access is turned off. Turn it on in the Settings app.")
     }
   }
 
@@ -156,7 +156,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   /** sessionQueue の上で呼ぶ */
   private func configure() -> Bool {
     guard let choice = DepthCameraDevices.bestBackCamera() else {
-      emitError("背面のカメラが見つかりません")
+      emitError("The back camera wasn’t found")
       return false
     }
     session.beginConfiguration()
@@ -165,14 +165,14 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       let input = try AVCaptureDeviceInput(device: choice.device)
       guard session.canAddInput(input), session.canAddOutput(photoOutput) else {
         session.commitConfiguration()
-        emitError("カメラを使う準備ができませんでした")
+        emitError("Couldn’t set up the camera")
         return false
       }
       session.addInput(input)
       session.addOutput(photoOutput)
     } catch {
       session.commitConfiguration()
-      emitError("カメラを開けませんでした: \(error.localizedDescription)")
+      emitError("Couldn’t open the camera: \(error.localizedDescription)")
       return false
     }
     // 深度とRAWを出せるかは、入力と出力をつないだ後でないとわからない
@@ -491,7 +491,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         return
       }
       guard let data else {
-        capture.failure = "写真のデータがありません"
+        capture.failure = "The photo has no data"
         return
       }
       do {
@@ -539,7 +539,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       guard let processedURL = capture.processedURL else {
         capture.removeFiles()
         self.unfreezeViewfinder()
-        capture.promise.reject(CaptureFailedException("写真のデータがありません"))
+        capture.promise.reject(CaptureFailedException("The photo has no data"))
         return
       }
       var result: [String: Any] = [
