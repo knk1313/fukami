@@ -1,4 +1,6 @@
-import { Canvas, Circle, DashPathEffect, Path, RoundedRect } from "@shopify/react-native-skia";
+import { ImageFormat, PaintStyle, Skia, StrokeCap, StrokeJoin } from "@shopify/react-native-skia";
+import { useMemo } from "react";
+import { Image, PixelRatio } from "react-native";
 
 /**
  * 丸いボタンの中に描く線のアイコン。24×24 の中に、太さ1.8の線で描く。
@@ -62,37 +64,76 @@ export interface IconProps {
   size?: number;
 }
 
+/**
+ * アイコンを CPU のラスタライザ（Skia.Surface.Make）で高解像度に描いて PNG にキャッシュする。
+ * iOS の Metal（Canvas）は MSAA なしで細い曲線パスがギザつきやすいため、解析的アンチエイリアス＋2倍スーパーサンプリングで滑らかに出す
+ */
+const iconCache = new Map<string, string>();
+
+function renderIconUri(name: IconName, color: string, size: number): string | null {
+  const px = Math.max(1, Math.ceil(size * Math.max(3, PixelRatio.get()) * 2));
+  const key = `${name}|${color}|${px}`;
+  const cached = iconCache.get(key);
+  if (cached) return cached;
+
+  const surface = Skia.Surface.Make(px, px);
+  if (!surface) return null;
+  const paint = Skia.Paint();
+  let snapshot: ReturnType<typeof surface.makeImageSnapshot> | null = null;
+  try {
+    const canvas = surface.getCanvas();
+    canvas.clear(Skia.Color("transparent"));
+    canvas.scale(px / 24, px / 24);
+    paint.setAntiAlias(true);
+    paint.setColor(Skia.Color(color));
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeJoin(StrokeJoin.Round);
+    paint.setStrokeWidth(STROKE);
+
+    for (const shape of SHAPES[name] as Shape[]) {
+      if ("d" in shape) {
+        const path = Skia.Path.MakeFromSVGString(shape.d);
+        if (!path) continue;
+        try {
+          paint.setStyle(shape.fill ? PaintStyle.Fill : PaintStyle.Stroke);
+          paint.setPathEffect(null);
+          canvas.drawPath(path, paint);
+        } finally {
+          path.dispose();
+        }
+      } else if ("c" in shape) {
+        const [cx, cy, r] = shape.c;
+        paint.setStyle(PaintStyle.Stroke);
+        const dash = shape.dash ? Skia.PathEffect.MakeDash([shape.dash[0], shape.dash[1]], 0) : null;
+        try {
+          paint.setPathEffect(dash);
+          canvas.drawCircle(cx, cy, r, paint);
+        } finally {
+          paint.setPathEffect(null);
+          dash?.dispose();
+        }
+      } else {
+        const [x, y, w, h, rx] = shape.r;
+        paint.setStyle(PaintStyle.Stroke);
+        paint.setPathEffect(null);
+        canvas.drawRRect(Skia.RRectXY(Skia.XYWHRect(x, y, w, h), rx, rx), paint);
+      }
+    }
+    surface.flush();
+    snapshot = surface.makeImageSnapshot();
+    const uri = `data:image/png;base64,${snapshot.encodeToBase64(ImageFormat.PNG, 100)}`;
+    iconCache.set(key, uri);
+    return uri;
+  } finally {
+    snapshot?.dispose();
+    paint.dispose();
+    surface.dispose();
+  }
+}
+
 /** アイコン。触れない（押すのは、それを包むボタン） */
 export function Icon({ name, color, size = 22 }: IconProps) {
-  const k = size / 24;
-  return (
-    <Canvas style={{ width: size, height: size }} pointerEvents="none">
-      {(SHAPES[name] as Shape[]).map((shape, i) => {
-        if ("d" in shape) {
-          return (
-            <Path
-              key={i}
-              path={shape.d}
-              transform={[{ scale: k }]}
-              style={shape.fill ? "fill" : "stroke"}
-              strokeWidth={STROKE}
-              strokeCap="round"
-              strokeJoin="round"
-              color={color}
-            />
-          );
-        }
-        if ("c" in shape) {
-          const [cx, cy, r] = shape.c;
-          return (
-            <Circle key={i} cx={cx * k} cy={cy * k} r={r * k} style="stroke" strokeWidth={STROKE * k} color={color}>
-              {shape.dash ? <DashPathEffect intervals={[shape.dash[0] * k, shape.dash[1] * k]} /> : null}
-            </Circle>
-          );
-        }
-        const [x, y, w, h, rx] = shape.r;
-        return <RoundedRect key={i} x={x * k} y={y * k} width={w * k} height={h * k} r={rx * k} style="stroke" strokeWidth={STROKE * k} color={color} />;
-      })}
-    </Canvas>
-  );
+  const uri = useMemo(() => renderIconUri(name, color, size), [name, color, size]);
+  if (!uri) return null;
+  return <Image source={{ uri }} style={{ width: size, height: size }} fadeDuration={0} resizeMode="contain" pointerEvents="none" />;
 }

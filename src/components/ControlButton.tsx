@@ -1,6 +1,6 @@
-import { Canvas, Circle, SweepGradient, vec } from "@shopify/react-native-skia";
-import { useState } from "react";
-import { ActivityIndicator, Animated, Image, Pressable, Text, View } from "react-native";
+import { ImageFormat, PaintStyle, Skia, TileMode } from "@shopify/react-native-skia";
+import { useMemo, useState } from "react";
+import { ActivityIndicator, Animated, Image, PixelRatio, Pressable, Text, View } from "react-native";
 
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
@@ -28,6 +28,43 @@ export interface ControlButtonProps {
 
 const RING = 2;
 
+const ringCache = new Map<string, string>();
+
+/** フィルター札の外側の輪を CPU ラスタライザで滑らかに描いてキャッシュする */
+function renderRingUri(ring: readonly string[], diameter: number): string | null {
+  const px = Math.max(1, Math.ceil(diameter * Math.max(3, PixelRatio.get()) * 2));
+  const key = `${ring.join(",")}|${px}`;
+  const cached = ringCache.get(key);
+  if (cached) return cached;
+
+  const surface = Skia.Surface.Make(px, px);
+  if (!surface) return null;
+  const paint = Skia.Paint();
+  const colors = [...ring, ring[0]].map((c) => Skia.Color(c));
+  const shader = Skia.Shader.MakeSweepGradient(diameter / 2, diameter / 2, colors, null, TileMode.Clamp);
+  let snapshot: ReturnType<typeof surface.makeImageSnapshot> | null = null;
+  try {
+    const canvas = surface.getCanvas();
+    canvas.clear(Skia.Color("transparent"));
+    canvas.scale(px / diameter, px / diameter);
+    paint.setAntiAlias(true);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(RING);
+    paint.setShader(shader);
+    canvas.drawCircle(diameter / 2, diameter / 2, diameter / 2 - RING / 2, paint);
+    surface.flush();
+    snapshot = surface.makeImageSnapshot();
+    const uri = `data:image/png;base64,${snapshot.encodeToBase64(ImageFormat.PNG, 100)}`;
+    ringCache.set(key, uri);
+    return uri;
+  } finally {
+    snapshot?.dispose();
+    shader.dispose();
+    paint.dispose();
+    surface.dispose();
+  }
+}
+
 /**
  * 丸い操作ボタン。撮る画面と仕上げる画面の、押せるものはすべてこれにする（docs/ui.md）。
  * 選んでいないときは黒に近い面、選んでいるときは白い面に暗い文字・線。押している間は少し縮み、離すとバネで戻る
@@ -41,6 +78,7 @@ export function ControlButton({ accessibilityLabel, label, icon, thumbnailUri, s
   const on = Boolean(selected);
   const ink = on ? theme.control.onSelected : theme.control.foreground;
   const inner = ring ? diameter - RING * 2 : diameter;
+  const ringUri = useMemo(() => (ring ? renderRingUri(ring, diameter) : null), [ring, diameter]);
   return (
     <Pressable
       accessibilityRole="button"
@@ -56,12 +94,8 @@ export function ControlButton({ accessibilityLabel, label, icon, thumbnailUri, s
       hitSlop={Math.max(0, (theme.hitSize - diameter) / 2)}
     >
       <Animated.View style={{ width: diameter, height: diameter, opacity: disabled && !pending ? 0.35 : 1, transform: [{ scale }] }}>
-        {ring ? (
-          <Canvas style={{ position: "absolute", width: diameter, height: diameter }} pointerEvents="none">
-            <Circle cx={diameter / 2} cy={diameter / 2} r={diameter / 2 - RING / 2} style="stroke" strokeWidth={RING}>
-              <SweepGradient c={vec(diameter / 2, diameter / 2)} colors={[...ring, ring[0]]} />
-            </Circle>
-          </Canvas>
+        {ringUri ? (
+          <Image source={{ uri: ringUri }} style={{ position: "absolute", width: diameter, height: diameter }} fadeDuration={0} pointerEvents="none" />
         ) : null}
         <View
           style={{
