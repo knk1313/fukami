@@ -36,7 +36,8 @@
           "savePhotosPermission": "Used to save finished photos as new photos. Your originals are never changed.",
           "granularPermissions": ["photo"]
         }
-      ]
+      ],
+      "expo-notifications"
     ]
   }
 }

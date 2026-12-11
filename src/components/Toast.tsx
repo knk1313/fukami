@@ -3,6 +3,7 @@ import { Animated, Image, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { springConfig } from "../features/motion";
+import { deliverNotice } from "../features/notice";
 import { useStageTheme } from "../theme/stage";
 import { Text } from "./Text";
 
@@ -19,13 +20,20 @@ export interface ToastMessage {
 const DURATION: Record<ToastTone, number> = { success: 2500, info: 5000, danger: 6000 };
 const LEAVE_MS = 220;
 
-/** 画面の上に、一時的に出すお知らせ。出したら一定時間で消える。新しいものは前のものと置き換える */
+/**
+ * お知らせを出す。端末の通知で出せるときは通知で出し、出せないとき（許可がないなど）だけ、画面の上のトーストで出す（docs/ui.md）。
+ * トーストは一定時間で消え、新しいものは前のものと置き換える
+ */
 export function useToast() {
   const [toast, setToast] = useState<(ToastMessage & { key: number }) | null>(null);
   const counter = useRef(0);
   const show = useCallback((message: ToastMessage) => {
     counter.current += 1;
-    setToast({ ...message, key: counter.current });
+    const key = counter.current;
+    deliverNotice(message).then((notified) => {
+      // 通知で出せなかったときだけ、画面に出す。待っている間に次のお知らせが来たら、古いものは出さない
+      if (!notified && key === counter.current) setToast({ ...message, key });
+    });
   }, []);
   const hide = useCallback(() => setToast(null), []);
   return { toast, show, hide };
