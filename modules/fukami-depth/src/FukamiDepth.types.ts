@@ -79,7 +79,7 @@ export interface CameraReadyEvent {
    */
   viewfinderLutSupported: boolean;
   /** 使っているカメラの向き */
-  position: CameraPosition;
+  facing: CameraPosition;
   /** 選べる表示の倍率（1、2、0.5 のうち、このカメラと今の設定で受け付けるもの）。1 が広角 */
   zoomOptions: number[];
   /** 選べるフラッシュ。光らないカメラでは ["off"] だけか、空 */
@@ -107,8 +107,8 @@ export interface DepthCameraViewProps {
   active?: boolean;
   /** ファインダーに当てる写り（LUT）。null なら当てない（docs/capture.md） */
   viewfinderLut?: ViewfinderLut | null;
-  /** 使うカメラの向き。省くと back。変えると、カメラをつなぎ直して onCameraReady がもう一度届く */
-  position?: CameraPosition;
+  /** 使うカメラの向き。省くと back。変えると、カメラをつなぎ直して onCameraReady がもう一度届く（Yoga の position と重ならない名前にする） */
+  facing?: CameraPosition;
   /** 表示の倍率（1 が広角）。onCameraReady の zoomOptions から選ぶ。省くと 1 */
   zoom?: number;
   /** 撮るときのフラッシュ。カメラが受け付けないときは光らせない。省くと off */

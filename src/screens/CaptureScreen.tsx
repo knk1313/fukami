@@ -189,7 +189,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const [kind, setKind] = useState<LookKind>(() => kindOfLook(initialLookId ?? null));
   // ズーム（表示の倍率）と、カメラの向き
   const [zoom, setZoom] = useState(1);
-  const [position, setPosition] = useState<CameraPosition>("back");
+  const [facing, setFacing] = useState<CameraPosition>("back");
   const [tool, setTool] = useState<Tool>("aspect");
   const [toolValues, setToolValues] = useState<ToolValues>({ timer: "off", flash: "off", aspect: "4:3" });
   const { aspect } = toolValues;
@@ -338,7 +338,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
 
   // カメラの向きを変える。つなぎ直す間は撮れないので、届くまで準備中にする。倍率は 1× に戻す
   function flip() {
-    setPosition((p) => (p === "back" ? "front" : "back"));
+    setFacing((p) => (p === "back" ? "front" : "back"));
     setZoom(1);
     setStatus(null);
     setFocusMark(null);
@@ -440,7 +440,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         <ControlButton
           icon="flip"
           accessibilityLabel="カメラを切り替える"
-          selected={position === "front"}
+          selected={facing === "front"}
           onPress={flip}
           disabled={cameraBlocked || busy !== null || countdown !== null}
         />
@@ -476,12 +476,12 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               ref={cameraRef}
               style={StyleSheet.absoluteFill}
               active={active}
-              position={position}
+              facing={facing}
               zoom={zoom}
               flash={effectiveFlash}
               onCameraReady={({ nativeEvent }) => {
                 // 切り替え前のカメラから遅れて届いた通知は無視する
-                if (nativeEvent.position !== position) return;
+                if (nativeEvent.facing !== facing) return;
                 // カメラを開き直すと、RAWで撮れなかった記録はネイティブ側で消えるので、こちらの記録も戻す
                 rawSkipped.current = null;
                 setCamera({

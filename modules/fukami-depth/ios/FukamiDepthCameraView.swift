@@ -38,7 +38,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var viewfinderConnected = false
   /** つないでいるカメラの入力。切り替えるときに外す */
   private var input: AVCaptureDeviceInput?
-  /** 使うカメラの向き。JS の position で変わる */
+  /** 使うカメラの向き。JS の facing で変わる */
   private var position: AVCaptureDevice.Position = .back
   /** 表示の倍率（1× が広角）。JS の zoom で変わる */
   private var zoom: Double = 1
@@ -238,7 +238,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let viewfinderSupported = viewfinderConnected
     let zoomOptions = Self.zoomOptions(choice.device)
     let flashModes = photoOutput.supportedFlashModes.map { $0 == .on ? "on" : $0 == .auto ? "auto" : "off" }
-    let positionName = front ? "front" : "back"
+    let facingName = front ? "front" : "back"
     emitStatus()
     DispatchQueue.main.async { [weak self] in
       if let connection = self?.previewLayer.connection {
@@ -250,7 +250,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         "device": deviceName,
         "pointOfInterest": pointOfInterest,
         "viewfinderLutSupported": viewfinderSupported,
-        "position": positionName,
+        "facing": facingName,
         "zoomOptions": zoomOptions,
         "flashModes": flashModes,
       ]

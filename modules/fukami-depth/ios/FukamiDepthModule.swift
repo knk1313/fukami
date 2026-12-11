@@ -53,8 +53,9 @@ public class FukamiDepthModule: Module {
         view.setViewfinderLut(value)
       }
 
-      // 使うカメラの向き（"back" か "front"）。変わると、カメラをつなぎ直し、onCameraReady をもう一度送る
-      Prop("position") { (view: FukamiDepthCameraView, value: String?) in
+      // 使うカメラの向き（"back" か "front"）。変わると、カメラをつなぎ直し、onCameraReady をもう一度送る。
+      // Yoga のレイアウトの prop（position）と名前が重なると StyleSheet.absoluteFill が壊れて 0×0 になるため、facing にする
+      Prop("facing") { (view: FukamiDepthCameraView, value: String?) in
         view.setPosition(value ?? "back")
       }
 
