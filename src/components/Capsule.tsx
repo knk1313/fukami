@@ -1,9 +1,9 @@
-import { View, type StyleProp, type ViewStyle } from "react-native";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useStageTheme } from "../theme/stage";
-import { Text } from "./Text";
 
 export interface CapsuleProps {
+  /** 短い英語（「AE/AF Lock」） */
   children: string;
   /** 外側の配置だけに使う */
   style?: StyleProp<ViewStyle>;
@@ -17,15 +17,15 @@ export function Capsule({ children, style }: CapsuleProps) {
       style={[
         {
           alignSelf: "center",
-          paddingHorizontal: theme.spacing.m,
-          paddingVertical: theme.spacing.xs,
+          paddingHorizontal: 10,
+          paddingVertical: 5,
           borderRadius: theme.radius.full,
-          backgroundColor: theme.stage.capsule,
+          backgroundColor: theme.control.surface,
         },
         style,
       ]}
     >
-      <Text variant="caption">{children}</Text>
+      <Text style={{ color: theme.control.foreground, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}>{children}</Text>
     </View>
   );
 }

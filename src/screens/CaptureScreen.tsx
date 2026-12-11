@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import FukamiDepth, {
@@ -10,16 +10,17 @@ import FukamiDepth, {
   type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
-import { GlassIconSurface } from "../components/GlassButton";
+import { ControlButton } from "../components/ControlButton";
+import { FanMenu } from "../components/FanMenu";
 import { GridGuide } from "../components/GridGuide";
-import { LibraryButton } from "../components/LibraryButton";
-import { PullDownMenu } from "../components/PullDownMenu";
+import { OptionRow } from "../components/OptionRow";
 import { Shutter } from "../components/Shutter";
-import { Text } from "../components/Text";
+import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
-import { cameraChoices } from "../features/cameraChoices";
-import { type GuideId, GUIDES, guideChoices, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
-import { NO_LOOK_ID, NO_LOOK_NAME, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
+import type { IconName } from "../components/Icon";
+import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
+import { kindOfLook, type LookKind, lookChips } from "../features/lookChoices";
+import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
 import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
@@ -98,12 +99,69 @@ type CameraState =
   | { status: "error"; message: string };
 
 /** 触った所に出す輪の直径と、固定しないときに輪を消すまでの時間（ミリ秒） */
-const FOCUS_RING = 64;
+const FOCUS_RING = 52;
 const FOCUS_RING_MS = 1500;
 /** この長さ（ミリ秒）押し続けると、ピントと露出を固定する */
 const LOCK_PRESS_MS = 500;
 
-/** 撮るか、ライブラリから選ぶ画面。ファインダーを角の丸い枠に収め、下にシャッターを置く */
+/** 構図の線の選択肢。名前（日本語）は読み上げに使い、ボタンにはアイコンを出す */
+const GUIDE_ICONS: Record<GuideId | typeof NO_GUIDE_ID, IconName> = {
+  thirds: "guideThirds",
+  golden: "guideGolden",
+  diagonal: "guideDiagonal",
+  center: "guideCenter",
+  none: "none",
+};
+const guideOptions = [
+  ...GUIDES.map((g) => ({ value: g.id as string, accessibilityLabel: g.name, icon: GUIDE_ICONS[g.id] })),
+  { value: NO_GUIDE_ID, accessibilityLabel: "なし", icon: GUIDE_ICONS.none },
+];
+
+/**
+ * まだ fukami にない機能の、見た目だけのボタン（ズーム、カメラの切り替え、タイマー、フラッシュ、縦横比）。
+ * 選んだ見た目は変わるが、撮る写真には何も効かない（docs/capture.md）
+ */
+const ZOOMS = ["1×", "2×", "0.5×"] as const;
+type Tool = "timer" | "flash" | "aspect";
+const TOOLS: { value: Tool; accessibilityLabel: string; icon: IconName; options: { value: string; label: string; accessibilityLabel: string }[] }[] = [
+  {
+    value: "timer",
+    accessibilityLabel: "タイマー",
+    icon: "timer",
+    options: [
+      { value: "off", label: "Off", accessibilityLabel: "タイマーなし" },
+      { value: "3", label: "3s", accessibilityLabel: "3秒" },
+      { value: "10", label: "10s", accessibilityLabel: "10秒" },
+    ],
+  },
+  {
+    value: "flash",
+    accessibilityLabel: "フラッシュ",
+    icon: "flash",
+    options: [
+      { value: "off", label: "Off", accessibilityLabel: "フラッシュなし" },
+      { value: "auto", label: "Auto", accessibilityLabel: "自動" },
+      { value: "on", label: "On", accessibilityLabel: "常に光らせる" },
+    ],
+  },
+  {
+    value: "aspect",
+    accessibilityLabel: "縦横比",
+    icon: "aspect",
+    options: ["4:3", "16:9", "2:1", "1:1"].map((r) => ({ value: r, label: r, accessibilityLabel: r })),
+  },
+];
+const LOOK_KINDS = [
+  { value: "color" as const, accessibilityLabel: "カラー", icon: "image" as const },
+  { value: "mono" as const, accessibilityLabel: "白黒", icon: "contrast" as const },
+];
+
+type Mode = "default" | "settings" | "presets";
+
+/**
+ * 撮るか、ライブラリから選ぶ画面。並びは camera-app-ui-template と同じ（docs/ui.md）：
+ * 右上の小さな文字、ファインダー、上の列、下の列、シャッターの列
+ */
 export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenProps) {
   const theme = useStageTheme();
   const insets = useSafeAreaInsets();
@@ -111,7 +169,6 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const [camera, setCamera] = useState<CameraState>({ status: "starting" });
   const [busy, setBusy] = useState<"capture" | "pick" | null>(null);
   const { toast, show, hide } = useToast();
-  const sampleToast = useRef(0);
   // RAWで撮れなかったときの、最後に知らせた理由（以後は普通の写真で撮る）。同じ理由を、撮るたびに知らせないため
   const rawSkipped = useRef<string | null>(null);
   // 長押しで、ピントと露出を固定しているか（docs/capture.md）
@@ -121,7 +178,14 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const lut = useMemo(() => viewfinderLut(lookId ?? NO_LOOK_ID), [lookId]);
   // 構図の線。null は線なし。最初は三分割
   const [guide, setGuide] = useState<GuideId | null>(GUIDES[0].id);
-  // 触った所に出す輪。固定したときは消さずに残す
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [mode, setMode] = useState<Mode>("default");
+  const [kind, setKind] = useState<LookKind>(() => kindOfLook(initialLookId ?? null));
+  // 見た目だけのボタンの状態
+  const [zoom, setZoom] = useState(0);
+  const [front, setFront] = useState(false);
+  const [tool, setTool] = useState<Tool>("aspect");
+  const [toolValues, setToolValues] = useState<Record<Tool, string>>({ timer: "off", flash: "off", aspect: "4:3" });
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
   const [box, setBox] = useState({ width: 0, height: 0 });
   const { width: windowWidth } = useWindowDimensions();
@@ -152,20 +216,39 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     return () => clearTimeout(timer);
   }, [focusMark]);
 
-  const locked = status?.locked ?? false;
+  // 構図の線を選んでいる間は、ほかの操作を暗くし、押せなくする
+  const [dim] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    Animated.timing(dim, { toValue: guideOpen ? 0.25 : 1, duration: 220, useNativeDriver: true }).start();
+  }, [guideOpen, dim]);
 
-  // 触ったらそこに合わせ、長押しなら合わせた後で固定する。調整を開いているときは、閉じるだけにする
-  function focusAt(e: GestureResponderEvent, lock: boolean) {
-    const { locationX: x, locationY: y } = e.nativeEvent;
+  const locked = status?.locked ?? false;
+  const canFocus = camera.status === "ready" && camera.pointOfInterest;
+  // 最後に合わせた所。ロックのボタンは、ここで固定し、外す
+  const lastFocus = useRef<{ x: number; y: number } | null>(null);
+
+  function focusAtPoint(x: number, y: number, lock: boolean) {
+    lastFocus.current = { x, y };
     setFocusMark({ x, y, locked: lock });
     cameraRef.current?.focusAtAsync(x, y, lock).catch(() => {
       // カメラが閉じている間などは合わせられない。次に触ったときにやり直せばよい
     });
   }
 
+  // 触ったらそこに合わせ、長押しなら合わせた後で固定する
+  function focusAt(e: GestureResponderEvent, lock: boolean) {
+    focusAtPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, lock);
+  }
+
+  // ロックのボタン：固定していなければ、最後に合わせた所（なければ真ん中）で固定する。固定していれば外す
+  function toggleLock() {
+    const p = lastFocus.current ?? { x: box.width / 2, y: box.height / 2 };
+    focusAtPoint(p.x, p.y, !locked);
+  }
+
   // 撮るか選ぶまでを待ち、読み込み（RAWの現像、深度の取り出し）は待たずに、仕上げる画面を開く
-  async function run(kind: "capture" | "pick", task: () => Promise<Omit<OpenPhoto, "lookId"> | null>) {
-    setBusy(kind);
+  async function run(what: "capture" | "pick", task: () => Promise<Omit<OpenPhoto, "lookId"> | null>) {
+    setBusy(what);
     hide();
     try {
       const next = await task();
@@ -187,14 +270,14 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
         // 実機で、どの深度をどの大きさで使えたかを確かめるため（docs/depth.md）
         load.then((loaded) => console.log("[fukami] depth", loaded.depth ?? "なし"), () => {});
       }
-      const skipped = shot.rawSkipped ? (shot.rawSkippedReason ?? "理由は分かりません") : null;
+      const skipped = shot.rawSkipped ? (shot.rawSkippedReason ?? "unknown reason") : null;
       // RAWで撮れなかったときは、理由が変わったときだけ、仕上げる画面で知らせる
       const notice: ToastMessage | undefined =
         skipped !== null && skipped !== rawSkipped.current
           ? {
               tone: "info",
-              title: "この機種では、深度を残したままRAWで撮れませんでした",
-              detail: `深度を残すために、iPhoneが仕上げた写真を元にしています（${skipped}）。`,
+              title: "This iPhone can’t keep depth in RAW",
+              detail: `To keep depth, the photo starts from the image the iPhone processed (${skipped}).`,
             }
           : undefined;
       rawSkipped.current = skipped;
@@ -206,49 +289,96 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       const uri = await pickPhotoUri();
       return uri ? { placeholderUri: uri, load: FukamiDepth.loadPhotoAsync(uri) } : null;
     });
-  // 状態のお知らせは、画面に居座らせず、変わったときだけトーストで出す
-  const cameraError = camera.status === "error" ? camera.message : null;
-  useEffect(() => {
-    if (cameraError) show({ tone: "danger", title: cameraError });
-  }, [cameraError, show]);
-  const lookKey = lookId ?? NO_LOOK_ID;
   const frame = useAnimatedRect(viewfinderRect(box, lookId));
+  const shownLook = lookId && lookId !== NO_LOOK_ID ? lookName(lookId) : "";
+  const cameraBlocked = !hasCamera || camera.status !== "ready";
+
+  // 上の列と下の列。押した所に合わせて中身を入れ替える
+  let contextRow: React.ReactNode;
+  let optionRow: React.ReactNode;
+  if (mode === "settings") {
+    const current = TOOLS.find((t) => t.value === tool) ?? TOOLS[0];
+    contextRow = (
+      <>
+        {/* 閉じるボタンは、設定を開いたボタンと同じ右に置く。左には同じ幅の空きを取り、選択肢を真ん中に保つ */}
+        <View style={{ width: theme.control.sm }} />
+        <OptionRow
+          key={`options-${tool}`}
+          items={current.options}
+          value={toolValues[tool]}
+          onChange={(v) => setToolValues((s) => ({ ...s, [tool]: v }))}
+          accessibilityLabel={current.accessibilityLabel}
+        />
+        <ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />
+      </>
+    );
+    optionRow = <OptionRow key="tools" items={TOOLS} value={tool} onChange={setTool} accessibilityLabel="設定" />;
+  } else if (mode === "presets") {
+    contextRow = (
+      <>
+        <ControlButton icon="close" accessibilityLabel="閉じる" onPress={() => setMode("default")} />
+        <OptionRow key="kinds" items={LOOK_KINDS} value={kind} onChange={setKind} accessibilityLabel="フィルターの種類" />
+        <ControlButton icon="none" accessibilityLabel="フィルターなし" onPress={() => setLookId(NO_LOOK_ID)} />
+      </>
+    );
+    optionRow = (
+      <OptionRow
+        key={`chips-${kind}`}
+        items={lookChips
+          .filter((c) => c.kind === kind)
+          .map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: kind === "mono" ? theme.control.rings.mono : theme.control.rings.color }))}
+        value={lookId}
+        onChange={setLookId}
+        accessibilityLabel="フィルター"
+      />
+    );
+  } else {
+    contextRow = (
+      <>
+        <FanMenu
+          options={guideOptions}
+          value={guide ?? NO_GUIDE_ID}
+          open={guideOpen}
+          onOpenChange={setGuideOpen}
+          onChange={(id) => setGuide(guideFromChoice(id))}
+          active={guide !== null}
+          accessibilityLabel="構図の線"
+          disabled={!hasCamera}
+        />
+        <Animated.View style={{ opacity: dim }} pointerEvents={guideOpen ? "none" : "auto"}>
+          <ControlButton icon="settings" accessibilityLabel="設定" onPress={() => setMode("settings")} />
+        </Animated.View>
+      </>
+    );
+    optionRow = (
+      <View key="main" style={[styles.row, { gap: theme.control.rowGap }]}>
+        <ControlButton icon="filters" accessibilityLabel="フィルター" onPress={() => setMode("presets")} disabled={!hasCamera} />
+        <ControlButton label={ZOOMS[zoom]} accessibilityLabel="ズーム" onPress={() => setZoom((z) => (z + 1) % ZOOMS.length)} />
+        <ControlButton icon="flip" accessibilityLabel="カメラを切り替える" selected={front} onPress={() => setFront((f) => !f)} />
+      </View>
+    );
+  }
 
   return (
     // 下の安全域は除かず、下の列を画面の下端まで広げる（シャッターの上下の余白を、画面の下端までで測って、そろえるため）
     <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
-      {/* 上の列：構図の線の選択（アイコンで開くプルダウン）と、写りの選択。どちらも、仕上げる画面と同じプルダウンにする */}
-      <View style={[styles.bar, { paddingHorizontal: theme.spacing.m }]}>
-        {/* ボタンを左に寄せ、横に広げない。広がると、メニューが開く起点がアイコンの真ん中からずれる */}
-        <View style={{ width: theme.hitSize, alignItems: "flex-start" }}>
-          {hasCamera ? (
-            // 構図の線は、写りと同じプルダウンで選ぶ。ボタンは、線のアイコンだけにする
-            <PullDownMenu
-              choices={guideChoices}
-              value={guide ?? NO_GUIDE_ID}
-              onChange={(id) => setGuide(guideFromChoice(id))}
-              fallbackLabel="なし"
-              accessibilityLabel="構図の線"
-              trigger={<GlassIconSurface icon="grid" diameter={GUIDE_BUTTON_SIZE} selected={guide !== null} />}
-              hitSlop={(theme.hitSize - GUIDE_BUTTON_SIZE) / 2}
-              // 開発中だけ：長押しで、お知らせの見た目を順に確かめられる
-              onLongPress={__DEV__ ? () => show(SAMPLE_TOASTS[sampleToast.current++ % SAMPLE_TOASTS.length]) : undefined}
-            />
-          ) : null}
-        </View>
-        <View style={styles.title}>
-          {hasCamera ? (
-            <PullDownMenu choices={cameraChoices} value={lookKey} onChange={setLookId} fallbackLabel={NO_LOOK_NAME} accessibilityLabel="フィルター" />
-          ) : null}
-        </View>
-        {/* プルダウンを真ん中に保つため、右にも左と同じ幅の場所を取る */}
-        <View style={{ width: theme.hitSize }} />
+      {/* 右上の小さな文字：選んでいるフィルターの名前 */}
+      <View style={[styles.status, { paddingHorizontal: theme.spacing.l }]}>
+        <Text style={{ color: theme.control.muted, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}>{shownLook}</Text>
       </View>
 
-      {/* ファインダー。縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする。
-          上の余白は、仕上げる画面の写真の領域（`EditScreen`の`marginTop`）と同じにして、上端の位置をそろえる */}
-      <View
-        style={{ width: "100%", height: (windowWidth * 4) / 3, marginTop: theme.spacing.m, flexShrink: 1, overflow: "hidden" }}
+      {/* ファインダー。枠の縦横比は 3:4。切り出すフィルターでは、その範囲だけを映し、外を黒帯にする */}
+      <Animated.View
+        style={{
+          marginHorizontal: theme.viewfinder.inset,
+          height: ((windowWidth - theme.viewfinder.inset * 2) * 4) / 3,
+          flexShrink: 1,
+          overflow: "hidden",
+          borderRadius: theme.viewfinder.radius,
+          backgroundColor: theme.control.surface,
+          opacity: dim,
+        }}
+        pointerEvents={guideOpen ? "none" : "auto"}
         onLayout={(e) => setBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       >
         <Animated.View style={frame}>
@@ -272,20 +402,9 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               onCameraStatus={({ nativeEvent }) => setStatus(nativeEvent)}
               onCameraError={({ nativeEvent }) => setCamera({ status: "error", message: nativeEvent.message })}
             />
-          ) : (
-            <View style={[styles.fill, styles.center]}>
-              <View style={{ alignItems: "center", gap: theme.spacing.s, paddingVertical: theme.spacing.ll, paddingHorizontal: theme.spacing.m }}>
-                <Text variant="body" style={{ fontWeight: theme.fontWeight.medium, textAlign: "center" }}>
-                  この端末では、まだ撮れません
-                </Text>
-                <Text tone="muted" style={{ textAlign: "center" }}>
-                  Android の撮影と深度の取得は、これから作ります。ライブラリの写真に色の変換を当てられます。
-                </Text>
-              </View>
-            </View>
-          )}
+          ) : null}
           {hasCamera && guide ? <GridGuide guide={guide} /> : null}
-          {camera.status === "ready" && camera.pointOfInterest ? (
+          {canFocus ? (
             <Pressable
               style={StyleSheet.absoluteFill}
               accessibilityRole="button"
@@ -307,51 +426,84 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
                   width: FOCUS_RING,
                   height: FOCUS_RING,
                   borderRadius: theme.radius.full,
-                  borderColor: theme.colors.foreground,
+                  borderColor: theme.control.foreground,
                 },
               ]}
             />
           ) : null}
         </Animated.View>
-        <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
-          {locked ? <Capsule>AE/AFロック</Capsule> : null}
-        </View>
-      </View>
-
-      {/* 下の列：写真から選ぶ、シャッター。ファインダーの下から画面の下端までの真ん中に置き、上下の余白をそろえる。狭い画面でも欠けないよう、シャッターと上下の余白の分の高さは必ず取る（余白は、ホームバーの分を下回らない） */}
-      <View style={[styles.controls, styles.fill, { minHeight: theme.shutterSize + Math.max(theme.spacing.m, insets.bottom) * 2, paddingHorizontal: theme.spacing.l }]}>
-        <View style={styles.side}>
-          <LibraryButton thumbnailUri={latestUri} onPress={pick} disabled={busy !== null} pending={busy === "pick"} />
-        </View>
-        {hasCamera ? (
-          <Shutter onPress={capture} disabled={camera.status !== "ready" || busy !== null} pending={busy === "capture"} />
+        {/* 撮れないときと、カメラを開けなかったときは、ファインダーの場所に理由を出す */}
+        {!hasCamera || camera.status === "error" ? (
+          <View style={[StyleSheet.absoluteFill, styles.center, { padding: theme.spacing.l, gap: theme.spacing.s }]}>
+            <Text style={{ color: theme.control.foreground, fontSize: theme.control.labelSize, fontWeight: theme.fontWeight.semibold, textAlign: "center" }}>
+              {hasCamera ? "Couldn’t open the camera" : "Capture isn’t available on this device yet"}
+            </Text>
+            <Text style={{ color: theme.control.muted, fontSize: theme.control.labelSize, textAlign: "center" }}>
+              {hasCamera && camera.status === "error" ? camera.message : "You can still apply filters to photos from your library."}
+            </Text>
+          </View>
         ) : null}
-        {/* シャッターを真ん中に保つため、右にも同じ幅の場所を取る */}
-        <View style={styles.side} />
-      </View>
+        {hasCamera && camera.status === "starting" ? (
+          <View style={[StyleSheet.absoluteFill, styles.center]} pointerEvents="none">
+            <Spinner />
+          </View>
+        ) : null}
+        <View pointerEvents="none" style={[styles.overlayBottom, { bottom: theme.spacing.s }]}>
+          {locked ? <Capsule>AE/AF Lock</Capsule> : null}
+        </View>
+      </Animated.View>
+
+      {/* 構図の線を選んでいる間は、外を触ると閉じる */}
+      {guideOpen ? <Pressable accessibilityLabel="構図の線を閉じる" style={StyleSheet.absoluteFill} onPress={() => setGuideOpen(false)} /> : null}
+
+      {/* 上の列 */}
+      <View style={[styles.contextRow, { marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>{contextRow}</View>
+
+      {/* 下の列 */}
+      <Animated.View style={[styles.optionRow, { marginTop: theme.spacing.s, opacity: dim }]} pointerEvents={guideOpen ? "none" : "auto"}>
+        {optionRow}
+      </Animated.View>
+
+      {/* シャッターの列：写真から選ぶ、シャッター、AE/AF ロック。下の余白は、ホームバーの分を下回らない */}
+      <Animated.View
+        style={[
+          styles.captureRow,
+          { minHeight: theme.shutterSize + Math.max(theme.spacing.m, insets.bottom) * 2, paddingHorizontal: theme.spacing.ll * 2, paddingBottom: insets.bottom, opacity: dim },
+        ]}
+        pointerEvents={guideOpen ? "none" : "auto"}
+      >
+        <ControlButton
+          size="md"
+          thumbnailUri={latestUri}
+          icon={latestUri ? undefined : "library"}
+          accessibilityLabel="写真から選ぶ"
+          onPress={pick}
+          disabled={busy !== null}
+          pending={busy === "pick"}
+        />
+        <Shutter onPress={capture} disabled={cameraBlocked || busy !== null} pending={busy === "capture"} />
+        <ControlButton
+          size="md"
+          icon="lock"
+          accessibilityLabel="AE/AFロック"
+          selected={locked}
+          onPress={toggleLock}
+          disabled={!canFocus || busy !== null}
+        />
+      </Animated.View>
       <ToastView toast={toast} onHide={hide} />
     </SafeAreaView>
   );
 }
 
-/** 構図の線のボタンの直径。押せる範囲は`theme.hitSize`に広げる */
-const GUIDE_BUTTON_SIZE = 32;
-
-/** 開発中の確認用。長押しで順に出す */
-const SAMPLE_TOASTS: readonly ToastMessage[] = [
-  { tone: "success", title: "写真に保存しました" },
-  { tone: "info", title: "RAWでは撮れませんでした", detail: "深度つきの写真として保存します" },
-  { tone: "danger", title: "保存できませんでした", detail: "写真への書き込みが許可されていません" },
-];
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  bar: { height: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { flex: 1, alignItems: "center" },
+  status: { height: 28, alignItems: "flex-end", justifyContent: "center" },
+  contextRow: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  optionRow: { minHeight: 52, justifyContent: "center" },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   overlayBottom: { position: "absolute", left: 0, right: 0, alignItems: "center", gap: 8 },
   ring: { position: "absolute", borderWidth: 1.5 },
-  // シャッターを真ん中に保つため、左右に同じ幅の場所を取る
-  controls: { flexDirection: "row", alignItems: "center" },
-  side: { flex: 1, alignItems: "flex-start" },
+  captureRow: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
 });
