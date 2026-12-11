@@ -11,6 +11,7 @@ import {
   GRAIN_SIZE_RATIO,
   HIGHLIGHT_GAIN,
   highlightBoost,
+  highlightToColor,
   lookUniforms,
   MAX_COC_RATIO,
   RAW_DEPTH_SCALE,
@@ -183,20 +184,35 @@ describe("depthScaleFor", () => {
   });
 });
 
-describe("玉ぼけの明るさ（highlightBoost）", () => {
+describe("玉ぼけの明るさ（highlightBoost と highlightToColor）", () => {
   it("暗い所と中間の色は、リニアにするだけで持ち上げない", () => {
     const [r] = highlightBoost([0.5, 0.5, 0.5]);
     expect(r).toBeCloseTo(Math.pow(0.5, 2.2), 6);
   });
 
   it("真っ白は 1 + HIGHLIGHT_GAIN 倍の光になる", () => {
-    expect(highlightBoost([1, 1, 1])).toEqual([1 + HIGHLIGHT_GAIN, 1 + HIGHLIGHT_GAIN, 1 + HIGHLIGHT_GAIN]);
+    for (const v of highlightBoost([1, 1, 1])) expect(v).toBeCloseTo(1 + HIGHLIGHT_GAIN, 6);
   });
 
   it("明るいほど、なめらかに強く持ち上げる", () => {
     const gains = [0.8, 0.85, 0.9, 0.95, 1].map((v) => highlightBoost([v, v, v])[0] / Math.pow(v, 2.2));
     for (let i = 1; i < gains.length; i++) expect(gains[i]).toBeGreaterThan(gains[i - 1]);
     expect(gains[0]).toBeCloseTo(1, 6);
+  });
+
+  it("平らな所は、広げて戻すと元の色になる（ぼかした明るい空が白っぽくならない）", () => {
+    for (const c of [[0.5, 0.4, 0.3], [0.95, 0.88, 0.75], [0.9, 0.9, 0.9], [1, 1, 1]] as [number, number, number][]) {
+      const back = highlightToColor(highlightBoost(c));
+      c.forEach((v, i) => expect(back[i]).toBeCloseTo(v, 4));
+    }
+  });
+
+  it("白と暗い所が半分ずつ混ざっても、白で切らずに白の手前に収める", () => {
+    const white = highlightBoost([1, 1, 1]);
+    const dark = highlightBoost([0.1, 0.1, 0.1]);
+    const [r] = highlightToColor(white.map((v, i) => (v + dark[i]) / 2) as [number, number, number]);
+    expect(r).toBeGreaterThan(0.9);
+    expect(r).toBeLessThan(0.99);
   });
 });
 

@@ -48,6 +48,10 @@ export const BOKEH_RIM_FROM = 0.7;
 export const HIGHLIGHT_FROM = 0.8;
 /** 真っ白な所の光を、ぼかす前に何倍足すか。0 なら玉ぼけにしない */
 export const HIGHLIGHT_GAIN = 3;
+/** 光を広げ始める明るさ（リニアな光）。HIGHLIGHT_FROM を光の量にしたもの */
+export const HIGHLIGHT_KNEE = Math.pow(HIGHLIGHT_FROM, 2.2);
+/** 白（1 + HIGHLIGHT_GAIN）が、HIGHLIGHT_KNEE から 1 までの幅の何倍の所にあるか */
+const HIGHLIGHT_SPAN = (1 + HIGHLIGHT_GAIN - HIGHLIGHT_KNEE) / (1 - HIGHLIGHT_KNEE);
 
 /**
  * 写真に「深度のぼけ」と「LUT」を当てるシェーダー（SkSL）。
@@ -94,9 +98,10 @@ uniform float microContrast;
 uniform float bokehRim;
 
 const int SAMPLES = 48;
-// 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光にしてから集める（JS の highlightBoost と同じ）
+// 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光に広げてから集め、集めた後で白へ収める
 const float HIGHLIGHT_FROM = ${HIGHLIGHT_FROM.toFixed(4)};
-const float HIGHLIGHT_GAIN = ${HIGHLIGHT_GAIN.toFixed(4)};
+const float HIGHLIGHT_KNEE = ${HIGHLIGHT_KNEE.toFixed(4)};
+const float HIGHLIGHT_SPAN = ${HIGHLIGHT_SPAN.toFixed(4)};
 // 効果の強さの目盛り（JS の定数と同じ値を渡す）
 const float CLARITY_GAIN = ${CLARITY_GAIN.toFixed(4)};
 const float GLOW_GAIN = ${GLOW_GAIN.toFixed(4)};
@@ -148,20 +153,42 @@ float4 sourceAt(float2 q, float softness) {
   return mix(float4(photo.eval(q)), float4(soft.eval(q)), softness);
 }
 
-// 写真の色（sRGB、アルファを掛けた値）を、およそリニアな光にし、明るい所を持ち上げる
+// 明るい所の光を、白で 1 + HIGHLIGHT_GAIN 倍まで広げる（JS の highlightBoost と同じ）。
+// y はリニアな光の明るさ。HIGHLIGHT_KNEE より下は変えない。shoulderY のちょうど逆なので、
+// 平らな明るい所は、集めて戻すと元の明るさになる。点のような光だけが、まわりへ広がって玉ぼけになる
+float expandY(float y) {
+  if (y <= HIGHLIGHT_KNEE) return y;
+  float t = min((y - HIGHLIGHT_KNEE) / (1.0 - HIGHLIGHT_KNEE), 1.0);
+  float w2 = HIGHLIGHT_SPAN * HIGHLIGHT_SPAN;
+  float u = (sqrt((1.0 - t) * (1.0 - t) + 4.0 * t / w2) - (1.0 - t)) * w2 * 0.5;
+  return HIGHLIGHT_KNEE + (1.0 - HIGHLIGHT_KNEE) * u;
+}
+
+// 広げた光を、白へなだらかに収める（拡張 Reinhard。JS の highlightShoulder と同じ）。1 + HIGHLIGHT_GAIN でちょうど白
+float shoulderY(float x) {
+  if (x <= HIGHLIGHT_KNEE) return x;
+  float u = min((x - HIGHLIGHT_KNEE) / (1.0 - HIGHLIGHT_KNEE), HIGHLIGHT_SPAN);
+  float t = u * (1.0 + u / (HIGHLIGHT_SPAN * HIGHLIGHT_SPAN)) / (1.0 + u);
+  return HIGHLIGHT_KNEE + (1.0 - HIGHLIGHT_KNEE) * t;
+}
+
+// 写真の色（sRGB、アルファを掛けた値）を、およそリニアな光にし、明るい所を広げる。色相は変えない
 float4 lightAt(float2 q, float softness) {
   float4 c = sourceAt(q, softness);
   float a = max(c.a, 0.0001);
-  float3 rgb = clamp(c.rgb / a, 0.0, 1.0);
-  float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-  float3 light = pow(rgb, float3(2.2)) * (1.0 + HIGHLIGHT_GAIN * smoothstep(HIGHLIGHT_FROM, 1.0, luma));
+  float3 rgb = pow(clamp(c.rgb / a, 0.0, 1.0), float3(2.2));
+  float y = dot(rgb, LUMA);
+  float3 light = y > HIGHLIGHT_KNEE ? rgb * (expandY(y) / y) : rgb;
   return float4(light * c.a, c.a);
 }
 
-// 集めた光を、写真の色に戻す。持ち上げた明るさは 1 で切る
+// 集めた光を、白へなだらかに収めてから、写真の色に戻す。白で切らないので、ぼけた明るい所が平らな白にならない
 float4 toColor(float4 light) {
   float a = max(light.a, 0.0001);
-  float3 rgb = pow(clamp(light.rgb / a, 0.0, 1.0), float3(1.0 / 2.2));
+  float3 rgb = light.rgb / a;
+  float y = dot(rgb, LUMA);
+  if (y > HIGHLIGHT_KNEE) rgb *= shoulderY(y) / y;
+  rgb = pow(clamp(rgb, 0.0, 1.0), float3(1.0 / 2.2));
   return float4(rgb * light.a, light.a);
 }
 
@@ -489,16 +516,41 @@ export function cocRadius(
   return Math.min(Math.max(Math.abs(depth - u.focusDepth) - u.focusRange, 0) * cocPerUnit, cocLimit);
 }
 
+/** シェーダーの expandY と同じ計算。リニアな光の明るさを、白で 1 + HIGHLIGHT_GAIN まで広げる */
+function expandY(y: number): number {
+  if (y <= HIGHLIGHT_KNEE) return y;
+  const t = Math.min((y - HIGHLIGHT_KNEE) / (1 - HIGHLIGHT_KNEE), 1);
+  const w2 = HIGHLIGHT_SPAN * HIGHLIGHT_SPAN;
+  const u = (Math.sqrt((1 - t) * (1 - t) + (4 * t) / w2) - (1 - t)) * w2 * 0.5;
+  return HIGHLIGHT_KNEE + (1 - HIGHLIGHT_KNEE) * u;
+}
+
+/** シェーダーの shoulderY と同じ計算。expandY のちょうど逆 */
+function shoulderY(x: number): number {
+  if (x <= HIGHLIGHT_KNEE) return x;
+  const u = Math.min((x - HIGHLIGHT_KNEE) / (1 - HIGHLIGHT_KNEE), HIGHLIGHT_SPAN);
+  const t = (u * (1 + u / (HIGHLIGHT_SPAN * HIGHLIGHT_SPAN))) / (1 + u);
+  return HIGHLIGHT_KNEE + (1 - HIGHLIGHT_KNEE) * t;
+}
+
+type Rgb = [number, number, number];
+const luma = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
 /**
- * シェーダーの lightAt と同じ計算（アルファは 1 とする）。sRGB の色（0〜1）を、明るい所を持ち上げたリニアな光にする。
+ * シェーダーの lightAt と同じ計算（アルファは 1 とする）。sRGB の色（0〜1）を、明るい所を広げたリニアな光にする。
  * 端末の外で確かめるために、JSでも同じ式を持つ。式を変えたら lookShaderSource も直す。
  */
-export function highlightBoost(rgb: [number, number, number]): [number, number, number] {
-  const [r, g, b] = rgb.map((v) => Math.min(Math.max(v, 0), 1));
-  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const t = Math.min(Math.max((luma - HIGHLIGHT_FROM) / (1 - HIGHLIGHT_FROM), 0), 1);
-  const gain = 1 + HIGHLIGHT_GAIN * t * t * (3 - 2 * t);
-  return [r, g, b].map((v) => Math.pow(v, 2.2) * gain) as [number, number, number];
+export function highlightBoost(rgb: Rgb): Rgb {
+  const lin = rgb.map((v) => Math.pow(Math.min(Math.max(v, 0), 1), 2.2)) as Rgb;
+  const y = luma(lin);
+  return y > HIGHLIGHT_KNEE ? (lin.map((v) => (v * expandY(y)) / y) as Rgb) : lin;
+}
+
+/** シェーダーの toColor と同じ計算（アルファは 1 とする）。集めた光を、白へなだらかに収めて sRGB の色に戻す */
+export function highlightToColor(light: Rgb): Rgb {
+  const y = luma(light);
+  const k = y > HIGHLIGHT_KNEE ? shoulderY(y) / y : 1;
+  return light.map((v) => Math.pow(Math.min(Math.max(v * k, 0), 1), 1 / 2.2)) as Rgb;
 }
 
 /** シェーダーの bokehWeight と同じ計算。behind は、その点がピントより奥か */
