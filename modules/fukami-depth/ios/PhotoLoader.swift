@@ -56,7 +56,8 @@ enum PhotoLoader {
    RAWと、同時に撮った普通の写真から、アプリで扱う写真を作る。
    - 写真：RAWを現像したもの（RawDeveloper）
    - 深度：普通の写真に埋め込まれた深度を、load と同じ形にしたもの
-   普通の写真は深度を取るためだけに使い、終わったらRAWと一緒に消す（写真の元はRAWだけにする）
+   普通の写真は深度を取るためだけに使い、終わったらRAWと一緒に消す（写真の元はRAWだけにする）。
+   現像に失敗したときは、撮った1枚を失わないよう、普通の写真を load と同じく読んで返す（docs/raw.md）
    */
   static func loadRaw(rawURL: URL, processedURL: URL, into directory: URL) throws -> [String: Any] {
     // 現像に失敗しても、大きなRAWと普通の写真がキャッシュに残らないようにする
@@ -73,7 +74,13 @@ enum PhotoLoader {
       developed = try RawDeveloper.develop(rawURL: rawURL, to: photoURL)
     } catch {
       try? FileManager.default.removeItem(at: photoURL)
-      throw error
+      // RAWで撮れなかったときと同じく、普通の写真を元にして続ける。普通の写真も読めなければ、現像の誤りを返す。
+      // 元のファイルは、読み終えた後で defer が消す
+      NSLog("[fukami] RAW development failed, using the processed photo instead: %@", String(describing: error))
+      guard let fallback = try? load(url: processedURL, into: directory) else {
+        throw error
+      }
+      return fallback
     }
 
     var result: [String: Any] = [

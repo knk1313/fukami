@@ -9,6 +9,7 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
   loadPhotoAsync(uri: string): Promise<LoadedPhoto>;
   /**
    * RAWを現像した写真と、同時に撮った普通の写真の深度（あれば）にする。iOS だけにある。
+   * 現像に失敗したときは、普通の写真を loadPhotoAsync と同じく読んで返す（fromRaw はない）。
    * 普通の写真とRAWのファイルは、終わったら消す
    */
   loadRawPhotoAsync(rawUri: string, processedUri: string): Promise<LoadedPhoto>;
@@ -17,6 +18,10 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
    * 元のファイルは消す
    */
   cropPhotoAsync(photo: LoadedPhoto, ratio: number): Promise<LoadedPhoto>;
+  /**
+   * キャッシュに残った写真と深度のファイルを消す。keep に挙げた uri と、呼んだ後に作ったファイルは残す。iOS だけにある
+   */
+  clearCachedFilesAsync(keep: string[]): Promise<void>;
   /** 写真から深度を推定するモデルの状態（docs/mono-depth.md） */
   monoDepthModelStatus(): MonoDepthModelStatus;
   /** 推定のモデル（約50MB）を落とし、端末の中でコンパイルする。iOS だけにある。写真は送らない */
