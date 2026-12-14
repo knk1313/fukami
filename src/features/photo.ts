@@ -4,6 +4,7 @@ import { Asset, AssetField, MediaType, Query, requestPermissionsAsync } from "ex
 
 import FukamiDepth, { type DepthMap, type LoadedPhoto, type MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { parseDepthFloats } from "../render/depthFloat";
+import { cachedFilesOf } from "./photoCache";
 
 /**
  * 写真のライブラリから1枚選び、その場所を返す。選ばなかったときは null。
@@ -59,6 +60,15 @@ export async function saveJpegToLibrary(bytes: Uint8Array): Promise<void> {
 export async function readDepthFloatsAsync(depth: DepthMap): Promise<Float32Array> {
   const buffer = await new File(depth.floatUri).arrayBuffer();
   return parseDepthFloats(buffer, depth.width, depth.height);
+}
+
+/**
+ * 撮った写真・読み込んだ写真・深度のファイルを、キャッシュから片付ける。keep（開いている写真）のファイルと、
+ * 呼んだ後に作ったファイルは残す。古いネイティブのアプリや Android では何もしない
+ */
+export async function clearCachedPhotosAsync(keep: LoadedPhoto | null): Promise<void> {
+  if (typeof FukamiDepth.clearCachedFilesAsync !== "function") return;
+  await FukamiDepth.clearCachedFilesAsync(cachedFilesOf(keep));
 }
 
 /** 写真から深度を推定するモデルの状態（docs/mono-depth.md）。古いネイティブのアプリで関数がなければ unsupported */

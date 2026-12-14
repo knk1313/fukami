@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LoadedPhoto } from "../modules/fukami-depth";
 import type { ToastMessage } from "./components/Toast";
 import { setupNotices } from "./features/notice";
+import { clearCachedPhotosAsync } from "./features/photo";
 import { CaptureScreen, type OpenPhoto } from "./screens/CaptureScreen";
 import { EditScreen } from "./screens/EditScreen";
 
@@ -39,18 +40,31 @@ setupNotices();
 export default function App() {
   const [opened, setOpened] = useState<Opened | null>(null);
   const openCount = useRef(0);
+  // 仕上げる画面に今出している写真の番号。閉じている間は null
+  const shownId = useRef<number | null>(null);
   // 撮る画面で選んだ写り。仕上げる画面の最初の写りにする
   const [lookId, setLookId] = useState<string | undefined>(undefined);
+
+  // 前に開いたときの写真と深度のファイルが、キャッシュに残っていれば片付ける（docs/prototype.md）
+  useEffect(() => {
+    clearCachedPhotosAsync(null).catch(() => {});
+  }, []);
 
   // 写真の読み込み（RAWの現像、深度の取り出し）を待たずに、仕上げる画面を開く。重い処理は裏で続け、終わったら写真を差し込む
   function open({ placeholderUri, load, lookId: look, notice }: OpenPhoto) {
     openCount.current += 1;
     const id = openCount.current;
+    shownId.current = id;
     setLookId(look);
     setOpened({ id, placeholderUri, photo: null, loadError: null, notice });
     const update = (patch: Partial<Opened>) => setOpened((o) => (o && o.id === id ? { ...o, ...patch } : o));
     load.then(
-      (photo) => update({ photo }),
+      (photo) => {
+        update({ photo });
+        // この写真のほかは要らないので、前の写真や撮り直した写真のファイルを片付ける。
+        // 閉じた後は、次に撮った写真を消さないよう片付けない（次に開いた写真の読み込みが終わったときに片付ける）
+        if (shownId.current === id) clearCachedPhotosAsync(photo).catch(() => {});
+      },
       (e: unknown) => update({ loadError: e instanceof Error ? e.message : String(e) }),
     );
   }
@@ -70,7 +84,10 @@ export default function App() {
             loadError={opened.loadError}
             notice={opened.notice}
             initialLookId={lookId}
-            onBack={() => setOpened(null)}
+            onBack={() => {
+              shownId.current = null;
+              setOpened(null);
+            }}
           />
         </FadeIn>
       ) : null}

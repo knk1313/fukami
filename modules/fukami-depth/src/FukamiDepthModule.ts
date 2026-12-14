@@ -18,6 +18,10 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
    * 元のファイルは消す
    */
   cropPhotoAsync(photo: LoadedPhoto, ratio: number): Promise<LoadedPhoto>;
+  /**
+   * キャッシュに残った写真と深度のファイルを消す。keep に挙げた uri と、呼んだ後に作ったファイルは残す。iOS だけにある
+   */
+  clearCachedFilesAsync(keep: string[]): Promise<void>;
   /** 写真から深度を推定するモデルの状態（docs/mono-depth.md） */
   monoDepthModelStatus(): MonoDepthModelStatus;
   /** 推定のモデル（約50MB）を落とし、端末の中でコンパイルする。iOS だけにある。写真は送らない */

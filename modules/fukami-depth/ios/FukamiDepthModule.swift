@@ -25,6 +25,11 @@ public class FukamiDepthModule: Module {
       return try PhotoCropper.crop(photo, ratio: ratio, into: try FukamiFiles.directory())
     }
 
+    // キャッシュに残った写真と深度のファイルを消す。keep（今開いている写真の uri）と、呼んだ後に書いたファイルは残す
+    AsyncFunction("clearCachedFilesAsync") { (keep: [String]) in
+      try FukamiFiles.removeStale(keeping: keep.compactMap { URL(string: $0) }, before: Date())
+    }
+
     // 写真から深度を推定するモデル（docs/mono-depth.md）。ready は落としてある、missing はまだ落としていない
     Function("monoDepthModelStatus") { () -> String in
       return MonoDepthModel.isReady() ? "ready" : "missing"
@@ -105,6 +110,27 @@ enum FukamiFiles {
   static func removeIfOwned(_ url: URL, directory: URL) {
     guard isOwned(url, directory: directory) else { return }
     try? FileManager.default.removeItem(at: url)
+  }
+
+  /**
+   キャッシュ（directory）のファイルのうち、keep に挙げたもの以外で、cutoff より前に作って書いたものを消す。
+   cutoff より後に作ったか書いたファイル（片付けの最中に撮った写真や、推定した深度）は、使っている途中かもしれないので残す。
+   写したファイルは書いた日時を元から引き継ぐので、作った日時も見る
+   */
+  static func removeStale(keeping keep: [URL], before cutoff: Date) throws {
+    let dir = try directory()
+    let path = { (url: URL) in url.standardizedFileURL.resolvingSymlinksInPath().path }
+    let kept = Set(keep.filter(\.isFileURL).map(path))
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
+    let files = try FileManager.default.contentsOfDirectory(
+      at: dir, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+    for url in files {
+      guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+      let created = values.creationDate ?? .distantPast
+      let modified = values.contentModificationDate ?? .distantPast
+      guard max(created, modified) < cutoff, !kept.contains(path(url)) else { continue }
+      try? FileManager.default.removeItem(at: url)
+    }
   }
 }
 
