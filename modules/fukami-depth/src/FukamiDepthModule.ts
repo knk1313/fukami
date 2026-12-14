@@ -9,6 +9,7 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
   loadPhotoAsync(uri: string): Promise<LoadedPhoto>;
   /**
    * RAWを現像した写真と、同時に撮った普通の写真の深度（あれば）にする。iOS だけにある。
+   * 現像に失敗したときは、普通の写真を loadPhotoAsync と同じく読んで返す（fromRaw はない）。
    * 普通の写真とRAWのファイルは、終わったら消す
    */
   loadRawPhotoAsync(rawUri: string, processedUri: string): Promise<LoadedPhoto>;
