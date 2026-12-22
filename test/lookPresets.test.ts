@@ -1,4 +1,4 @@
-import { applyLook, blurAmountFor, lookPresets } from "../src/lut";
+import { applyLook, lookPresets } from "../src/lut";
 
 describe("lookPresets", () => {
   it("名前を短い英語にそろえ、Film と Classic と Mono を用意する", () => {
@@ -52,22 +52,12 @@ describe("Classic の効果", () => {
   });
 });
 
-describe("blurAmountFor", () => {
-  const [leica] = lookPresets;
-
-  it("2mにピントを合わせたときの、実際の錯乱円から決める", () => {
-    // Leica: 50² ÷ (2 × 1950) = 0.641mm。半径は 0.641 ÷ 2 ÷ 36 = 0.89%、上限の3%に対して約0.30
-    expect(blurAmountFor(leica.lens)).toBeCloseTo(0.2967, 3);
-  });
-
-  it("最初の値は、スライダーの真ん中より弱い", () => {
-    expect(blurAmountFor(leica.lens)).toBeLessThan(0.5);
-  });
-
-  it("0〜1に収まる", () => {
-    const v = blurAmountFor(leica.lens);
-    expect(v).toBeGreaterThan(0);
-    expect(v).toBeLessThanOrEqual(1);
-    expect(blurAmountFor({ lens: "", focalMm: 400, fNumber: 1 })).toBe(1);
+describe("ぼかしの強さの最初の値", () => {
+  it("強すぎない値にし、明るいレンズを元にした Classic を、ほかより少し強くする", () => {
+    expect(lookPresets.map((p) => [p.name, p.blurAmount])).toEqual([
+      ["Film", 0.18],
+      ["Classic", 0.22],
+      ["Mono", 0.18],
+    ]);
   });
 });

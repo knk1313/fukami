@@ -18,7 +18,7 @@
 
 - 選んだフィルターは、撮った写真と、ライブラリから選んだ写真の両方で、仕上げる画面の最初のフィルターになります。撮る画面で何も選ばなかったとき（ファインダーに何も当てていないとき）は、仕上げる画面は「None」（フィルターなし）で始まります。ファインダーに当たるのは色のLUTで、局所コントラストや粒子などの効果は、仕上げる画面で当たります
 - フィルターは撮った写真には焼き込みません。撮った写真はいつもどおりで、フィルターは仕上げる画面で当てます
-- LUTは`src/features/viewfinderLook.ts`が仕上げる画面と同じ計算（`buildLut`、33の格子）で作り、`DepthCameraView`の`viewfinderLut`で渡します
+- LUTは`src/features/viewfinderLook.ts`が仕上げる画面と同じ計算（`buildLut`、33の格子）で作り、1つの文字列（base64）にして`DepthCameraView`の`viewfinderLut`で渡します
 - ネイティブ側（`modules/fukami-depth/ios/ViewfinderRenderer.swift`）は、フィルターを当てるときだけ、カメラの映像を`AVCaptureVideoDataOutput`で受け取り、Core Imageの`CIColorCubeWithColorSpace`（sRGB）で当てて、ファインダーの上に重ねて描きます。「そのまま」のときは映像を止め、いつものファインダーを見せます
 - 映像は画面に出す大きさ（`deliversPreviewSizedOutputBuffers`）で受け取り、いつものファインダーと同じく、画面いっぱいに（`resizeAspectFill`と同じ、はみ出す分は切って）描きます
 - 選んだフィルターは、撮り直しても残ります

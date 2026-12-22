@@ -25,6 +25,8 @@ import {
 
 /** soft の写真は、縮めてから作る（速さとメモリのため）。大きくぼかす所でしか使わないので、引き伸ばしても目立たない */
 const SOFT_SCALE = 0.5;
+/** soft と proxy の長い辺の上限（画素）。4800万画素の写真で、GPUのメモリを使い切らないようにする */
+const WORK_LONG_SIDE = 2048;
 
 let effect: SkRuntimeEffect | null = null;
 
@@ -39,6 +41,11 @@ function lookEffect(): SkRuntimeEffect {
 /** 写真を描くのに要る画像の組。写真を読み込んだときに1回だけ作る */
 export interface LookImages {
   photo: SkImage;
+  /**
+   * 画面に出す大きさまで縮めた写真。拡大していないプレビューは、これから描く。
+   * 元の写真から描くと、値を変えるたびに大きな画像をGPUに載せ直すことがあり、重いため。小さい写真では photo と同じもの
+   */
+  proxy: SkImage;
   /** SOFT_SCALE で縮めて、少しぼかした写真 */
   soft: SkImage;
   /** 深度。取れなかった写真では null */
@@ -62,10 +69,31 @@ export async function loadImage(uri: string): Promise<SkImage> {
   }
 }
 
+/** 写真を、画面に出す大きさまで縮めた画像（proxy）を作る。縮める必要がなければ、写真をそのまま返す */
+export function makeProxy(photo: SkImage): SkImage {
+  const scale = WORK_LONG_SIDE / Math.max(photo.width(), photo.height());
+  if (scale >= 1) return photo;
+  const w = Math.max(1, Math.round(photo.width() * scale));
+  const h = Math.max(1, Math.round(photo.height() * scale));
+  const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
+  if (!surface) throw new Error("Couldn’t create the preview surface");
+  try {
+    const canvas = surface.getCanvas();
+    canvas.clear(Skia.Color("transparent"));
+    canvas.scale(w / photo.width(), h / photo.height());
+    canvas.drawImageOptions(photo, 0, 0, FilterMode.Linear, MipmapMode.Linear);
+    surface.flush();
+    return surface.makeImageSnapshot();
+  } finally {
+    surface.dispose();
+  }
+}
+
 /** 写真を縮めて少しぼかした画像（soft）を作る。GPUの画面外の面で描く */
 export function makeSoft(photo: SkImage): SkImage {
-  const w = Math.max(1, Math.round(photo.width() * SOFT_SCALE));
-  const h = Math.max(1, Math.round(photo.height() * SOFT_SCALE));
+  const softScale = Math.min(SOFT_SCALE, WORK_LONG_SIDE / Math.max(photo.width(), photo.height()));
+  const w = Math.max(1, Math.round(photo.width() * softScale));
+  const h = Math.max(1, Math.round(photo.height() * softScale));
   const surface = Skia.Surface.MakeOffscreen(w, h) ?? Skia.Surface.Make(w, h);
   if (!surface) throw new Error("Couldn’t create the blur surface");
   // ぼかしの強さは、写真の座標で決める。下の canvas.scale が、縮めた面の大きさに合わせて縮める
@@ -77,7 +105,7 @@ export function makeSoft(photo: SkImage): SkImage {
     const canvas = surface.getCanvas();
     // 使い回されるGPUの面に前の絵が残らないよう、描く前に透明で消す
     canvas.clear(Skia.Color("transparent"));
-    canvas.scale(SOFT_SCALE, SOFT_SCALE);
+    canvas.scale(softScale, softScale);
     canvas.drawImage(photo, 0, 0, paint);
     surface.flush();
     return surface.makeImageSnapshot();
@@ -119,14 +147,15 @@ export function readDepthAt(depth: SkImage, photo: SkImage, x: number, y: number
 /**
  * 写真の画素の座標系（0,0 から photo の幅・高さ）に、写りを当てた写真を描く。
  * 画面に出すときは、呼ぶ側で canvas を縮めてから呼ぶ。
- * mipmap を true にすると、縮小描画時のモアレやギラつきを抑える（プレビュー用）。等倍書き出しでは不要
+ * screenScale は、写真の1画素を、面の何画素で描くか（プレビュー用）。渡すと、proxy で足りるときは proxy から描き、
+ * 足りないときは元の写真を、縮小のモアレやギラつきを抑えて描く。等倍の書き出しでは渡さない
  */
 export function drawLook(
   canvas: SkCanvas,
   images: LookImages,
   lut: SkImage,
   uniforms: LookUniforms,
-  options?: { mipmap?: boolean; rect?: CropRect },
+  options?: { screenScale?: number; rect?: CropRect; samples?: number },
 ): void {
   const { photo, soft, depth, depthScale } = images;
   const w = photo.width();
@@ -134,21 +163,28 @@ export function drawLook(
   const clamp = TileMode.Clamp;
   const linear = FilterMode.Linear;
   const noMip = MipmapMode.None;
-  const photoMip = options?.mipmap ? MipmapMode.Linear : noMip;
+  const screenScale = options?.screenScale;
+  const useProxy = screenScale !== undefined && images.proxy !== photo && screenScale <= images.proxy.width() / w;
+  const photoImage = useProxy ? images.proxy : photo;
+  // 読む画像を半分より小さく描くときは、細かい模様がギラつかないように、縮小用の画像（ミップマップ）を使う。
+  // 止まっているプレビューでは、proxy は画面とほぼ同じ細かさなので使わない
+  const shrink = screenScale === undefined ? 1 : (screenScale * w) / photoImage.width();
+  const photoMip = screenScale !== undefined && (!useProxy || shrink < 0.5) ? MipmapMode.Linear : noMip;
 
+  const photoMatrix = Skia.Matrix().scale(w / photoImage.width(), h / photoImage.height());
   const softMatrix = Skia.Matrix().scale(w / soft.width(), h / soft.height());
   // 深度がない写真でも、子のシェーダーの数はそろえる（hasDepth が0なら読まない）
   const depthImage = depth ?? soft;
   const depthMatrix = Skia.Matrix().scale(w / depthImage.width(), h / depthImage.height());
 
-  const photoShader = photo.makeShaderOptions(clamp, clamp, linear, photoMip);
+  const photoShader = photoImage.makeShaderOptions(clamp, clamp, linear, photoMip, photoMatrix);
   const softShader = soft.makeShaderOptions(clamp, clamp, linear, noMip, softMatrix);
   const depthShader = depthImage.makeShaderOptions(clamp, clamp, linear, noMip, depthMatrix);
   // LUTは、補間で隣の層が混ざらないように、画素の座標のまま線形で読む
   const lutShader = lut.makeShaderOptions(clamp, clamp, linear, noMip);
 
   const shader = lookEffect().makeShaderWithChildren(
-    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { width: w, height: h, longSide: Math.max(w, h), depthScale }),
+    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { width: w, height: h, longSide: Math.max(w, h), depthScale, samples: options?.samples }),
     [photoShader, softShader, depthShader, lutShader],
   );
   const paint = Skia.Paint();
@@ -157,7 +193,7 @@ export function drawLook(
     paint.setShader(shader);
     canvas.drawRect(Skia.XYWHRect(area.x, area.y, area.width, area.height), paint);
   } finally {
-    disposeAll(paint, shader, photoShader, softShader, depthShader, lutShader, softMatrix, depthMatrix);
+    disposeAll(paint, shader, photoShader, softShader, depthShader, lutShader, photoMatrix, softMatrix, depthMatrix);
   }
 }
 
@@ -174,6 +210,7 @@ export function makePreviewImage(
   viewHeight: number,
   pixelRatio: number,
   zoom: Zoom = noZoom,
+  samples?: number,
 ): { image: SkImage; scale: number; offsetX: number; offsetY: number; rect: CropRect } {
   // 切り出すフィルターでは、切り出した後の四角を画面に収める
   const rect = cropRect(images.photo.width(), images.photo.height(), uniforms.crop);
@@ -198,7 +235,7 @@ export function makePreviewImage(
     canvas.translate(offsetX, offsetY);
     canvas.scale(scale, scale);
     canvas.translate(-rect.x, -rect.y);
-    drawLook(canvas, images, lut, uniforms, { mipmap: true, rect });
+    drawLook(canvas, images, lut, uniforms, { screenScale: scale * zoom.k * pixelRatio, rect, samples });
     surface.flush();
     // 外の面のGPUの画像のままでは、画面の描画に渡すと黒くなるので、CPUの画像にしてから渡す
     snapshot = surface.makeImageSnapshot();

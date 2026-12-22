@@ -133,10 +133,11 @@ export interface CameraStatusEvent {
 }
 
 /**
- * ファインダーに当てる写り。size×size×size 個の RGB を0〜1で並べる。
- * 並びは .cube と同じで、r が一番速く変わる（src/lut の Lut3D.data と同じ）
+ * ファインダーに当てる写り。size×size×size 個の RGBA（0〜1、A は1）を並べた Float32（リトルエンディアン）を、base64 にしたもの。
+ * 並びは .cube と同じで、r が一番速く変わる（src/lut の Lut3D.data と同じ）。
+ * 数の配列で渡すと、ズームなど別の設定を変えるたびに、約10万個の数を変換し直して重いので、1つの文字列にする
  */
 export interface ViewfinderLut {
   size: number;
-  data: number[];
+  data: string;
 }

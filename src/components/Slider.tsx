@@ -27,6 +27,8 @@ export interface SliderProps {
   origin?: number;
   disabled?: boolean;
   onChange: (value: number) => void;
+  /** 横に動かし始めたら true、指を離したら false で呼ぶ。動かしている間だけ、描画を軽くするのに使う */
+  onDragChange?: (dragging: boolean) => void;
 }
 
 /**
@@ -35,7 +37,7 @@ export interface SliderProps {
  * 横に動かしたときだけ値を変え、縦の動きはまわりに渡す。
  * 触って離しただけのときは、触った所の値にする。
  */
-export function Slider({ label, accessibilityLabel, value, min, max, step, unit = "", format, origin, disabled, onChange }: SliderProps) {
+export function Slider({ label, accessibilityLabel, value, min, max, step, unit = "", format, origin, disabled, onChange, onDragChange }: SliderProps) {
   const theme = useStageTheme();
   const [width, setWidth] = useState(0);
   const range = { min, max, step };
@@ -66,22 +68,28 @@ export function Slider({ label, accessibilityLabel, value, min, max, step, unit 
     return { dx: e.nativeEvent.pageX - start.current.x, dy: e.nativeEvent.pageY - start.current.y };
   }
 
+  function setDragging(next: boolean) {
+    if (dragging.current === next) return;
+    dragging.current = next;
+    onDragChange?.(next);
+  }
+
   function onGrant(e: GestureResponderEvent) {
-    dragging.current = false;
+    setDragging(false);
     lastEmitted.current = value;
     start.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
   }
 
   function onMove(e: GestureResponderEvent) {
     const { dx, dy } = moved(e);
-    if (!dragging.current && Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy)) dragging.current = true;
+    if (!dragging.current && Math.abs(dx) > SLOP && Math.abs(dx) > Math.abs(dy)) setDragging(true);
     if (dragging.current) moveTo(e);
   }
 
   function onRelease(e: GestureResponderEvent) {
     const { dx, dy } = moved(e);
     if (!dragging.current && Math.abs(dx) <= SLOP && Math.abs(dy) <= SLOP) moveTo(e);
-    dragging.current = false;
+    setDragging(false);
   }
 
   function onAction(e: AccessibilityActionEvent) {
@@ -128,9 +136,7 @@ export function Slider({ label, accessibilityLabel, value, min, max, step, unit 
         onResponderGrant={onGrant}
         onResponderMove={onMove}
         onResponderRelease={onRelease}
-        onResponderTerminate={() => {
-          dragging.current = false;
-        }}
+        onResponderTerminate={() => setDragging(false)}
         style={{ height: theme.hitSize, justifyContent: "center" }}
       >
         {/* 幅を測るまでは隠す。項目を切り替えた直後に、つまみが左端（値0）に一瞬出るのを防ぐ */}

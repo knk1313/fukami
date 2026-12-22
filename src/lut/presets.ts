@@ -1,6 +1,5 @@
 import { neutralColorBands, neutralLook, type LookParams } from "./builder";
 
-import { MAX_COC_RATIO } from "../render/lookShader";
 import { type CropKind } from "./crop";
 
 export { cropRatio, type CropKind } from "./crop";
@@ -34,7 +33,7 @@ export interface LookEffects {
 
 export const neutralEffects: LookEffects = { crop: null, vignette: 0, clarity: 0, glow: 0, grain: 0, catsEye: 0, microContrast: 0, bokehRim: 0 };
 
-/** フィルターの元にしたカメラとレンズ。ぼかしの強さを、実際の数字から決めるのに使う */
+/** フィルターの元にしたカメラとレンズ。写りの目安にした数字で、計算には使わない */
 export interface LensSpec {
   /** レンズの名前（標準的な組み合わせ） */
   lens: string;
@@ -44,23 +43,6 @@ export interface LensSpec {
   fNumber: number;
 }
 
-/** ぼけを見積もるときの、ピントを合わせる距離（mm）。ポートレートや街角の、2m */
-export const SUBJECT_DISTANCE_MM = 2000;
-/** 35mm判の長い辺（mm）。フィルムの上のぼけの大きさを、写真の長い辺に対する割合にするために使う */
-export const FILM_LONG_SIDE_MM = 36;
-
-/**
- * レンズの数字から、ぼかしの強さ（0〜1）を決める。画面のスライダーの最初の値になる。
- * ピントの距離 s にある被写体に対し、無限遠の背景がフィルムの上でつくる錯乱円の直径は f² ÷ (N × (s − f))。
- * これを、写真の長い辺に対する割合にして、画面の「ぼかしの強さ 1」（錯乱円の半径が長い辺の MAX_COC_RATIO）と比べる
- */
-export function blurAmountFor(lens: LensSpec): number {
-  const { focalMm: f, fNumber: n } = lens;
-  const cocDiameterMm = (f * f) / (n * (SUBJECT_DISTANCE_MM - f));
-  const radiusRatio = cocDiameterMm / 2 / FILM_LONG_SIDE_MM;
-  return Math.min(1, radiusRatio / MAX_COC_RATIO);
-}
-
 /** 最初から入れておくフィルター。実在のカメラや、カメラの種類の写りを目安にした、自分で作るときの出発点にもなる */
 export interface LookPreset {
   id: string;
@@ -68,6 +50,11 @@ export interface LookPreset {
   name: string;
   description: string;
   lens: LensSpec;
+  /**
+   * ぼかしの強さ（0〜1）の最初の値。画面のスライダーの最初の値になる。
+   * レンズの数字から計算した値（f/2 で約0.30、f/1.4 で約0.42）は、実機の写真では強すぎたので、見た目で決める（docs/filters.md）
+   */
+  blurAmount: number;
   params: LookParams;
   effects: LookEffects;
 }
@@ -79,6 +66,7 @@ export const lookPresets: readonly LookPreset[] = [
     description:
       "Kodak Portra 400 を目安にした写り。コントラストは少し低く、黒は締めたまま暗部を少し持ち上げ、白はなだらかに淡く飛ばす。肌は明るく、緑は落ち着かせ、細かい粒子を乗せる",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
+    blurAmount: 0.18,
     params: {
       ...neutralLook,
       temperature: 0.06,
@@ -102,6 +90,7 @@ export const lookPresets: readonly LookPreset[] = [
     description:
       "デジタルのレンジファインダー機を目安にした写り。中間の明暗をはっきりさせて黒を深くし、白はなだらかに飛ばす。赤と空は深く、緑は落ち着かせ、肌は明るく保つ",
     lens: { lens: "50mm f/1.4", focalMm: 50, fNumber: 1.4 },
+    blurAmount: 0.22,
     params: {
       ...neutralLook,
       temperature: 0.03,
@@ -125,6 +114,7 @@ export const lookPresets: readonly LookPreset[] = [
     description:
       "白黒専用のデジタル機を目安にした写り。黄色のフィルターで空を少し暗くし、肌を明るく残す。中間の明暗をはっきりさせ、白はなだらかに飛ばし、細かい粒子を乗せる",
     lens: { lens: "50mm f/2", focalMm: 50, fNumber: 2 },
+    blurAmount: 0.18,
     params: {
       ...neutralLook,
       monochrome: 1,

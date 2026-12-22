@@ -209,10 +209,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     };
   }, [active]);
   // すべてのフィルターのLUTを、画面が落ち着いてから先に作っておく（選んだときに待たない）
-  useEffect(() => {
-    const timer = setTimeout(warmViewfinderLuts, 800);
-    return () => clearTimeout(timer);
-  }, []);
+  useEffect(() => warmViewfinderLuts(800), []);
 
   // 隠れたら、数えているタイマーをやめる（描く途中で、前の active と比べて戻す）
   const [wasActive, setWasActive] = useState(active);
