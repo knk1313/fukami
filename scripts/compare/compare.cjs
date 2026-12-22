@@ -162,17 +162,18 @@ function renderLook(CK, effect, modules, photo, soft, depth, look) {
   const { buildLut, neutralLook } = modules.builder;
   const { lutToTexture } = modules.texture;
   const { lookUniforms, effectUniforms, cropRect } = modules.lookShader;
-  const { blurAmountFor, lookPresets, neutralEffects } = modules.presets;
+  const { lookPresets, neutralEffects } = modules.presets;
   const preset = look.preset;
-  // None のぼかしの強さは、アプリの仕上げる画面が最初に入れる値（先頭の写りのレンズ）と同じにする
-  const lens = preset ? preset.lens : lookPresets[0].lens;
+  // None のぼかしの強さは、アプリの仕上げる画面が最初に入れる値（先頭の写りの値）と同じにする
+  const blurFrom = preset ?? lookPresets[0];
   const uniforms = {
     lutSize: LUT_SIZE,
     lutStrength: 1,
     hasDepth: true,
     focusDepth: SYNTHETIC_FOCUS,
     focusRange: SYNTHETIC_FOCUS_RANGE,
-    blurAmount: blurAmountFor(lens),
+    // 変える前の版が、レンズの数字から決めていた頃のものでも描けるようにする
+    blurAmount: blurFrom.blurAmount ?? modules.presets.blurAmountFor(blurFrom.lens),
     ...effectUniforms(preset ? preset.effects : neutralEffects, 1),
   };
   const lut = makeLutImage(CK, lutToTexture(buildLut(preset ? preset.params : neutralLook, LUT_SIZE)));

@@ -20,14 +20,16 @@ import { lookName, NO_LOOK_ID } from "../features/viewfinderLook";
 import { useLookImages } from "../features/useLookImages";
 import { useSettled } from "../features/useSettled";
 import { useThrottled } from "../features/useThrottled";
-import { blurAmountFor, buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type CropKind, type LookEffects, type LookParams } from "../lut";
+import { buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, neutralLook, type CropKind, type LookEffects, type LookParams } from "../lut";
 import { makeLutImage, makePreviewImage, readDepthAt, renderToJpeg } from "../render/look";
-import { depthUnit, effectUniforms, type LookUniforms } from "../render/lookShader";
+import { depthUnit, effectUniforms, FAST_SAMPLES, MAX_SAMPLES, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
 
 const LUT_SIZE = 33;
-/** スライダーを動かしている間に、LUTを作り直す間隔の下限（ミリ秒） */
-const LUT_INTERVAL_MS = 100;
+/** 色のスライダーを動かしている間のLUTの格子の数。作る計算が33の約7分の1で済む。止まったら LUT_SIZE で作り直す */
+const FAST_LUT_SIZE = 17;
+/** スライダーを動かしている間に、LUTとプレビューを作り直す間隔の下限（ミリ秒） */
+const PREVIEW_INTERVAL_MS = 100;
 const CUSTOM_ID = "custom";
 
 /** 上の列の切り替え。撮る画面の「フィルターの種類」と同じ、アイコンの丸いボタンの列 */
@@ -80,7 +82,7 @@ function presetStateFor(id: string): PresetState | null {
   }
   const preset = lookPresets.find((p) => p.id === id);
   if (!preset) return null;
-  return { presetId: id, params: preset.params, effects: preset.effects, blurAmount: blurAmountFor(preset.lens) };
+  return { presetId: id, params: preset.params, effects: preset.effects, blurAmount: preset.blurAmount };
 }
 
 export interface EditScreenProps {
@@ -120,7 +122,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   // LUTでは表せない効果（切り出し、四隅の暗さ、粒子など）。自分で値を変えても、選んだフィルターのものを使い続ける
   const [effects, setEffects] = useState<LookEffects>(initialLook.effects);
   const [lutStrength, setLutStrength] = useState(1);
-  // ぼけの強さの最初の値は、フィルターの元にしたレンズの数字から決める
+  // ぼけの強さの最初の値は、フィルターごとに決めてある
   const [blurAmount, setBlurAmount] = useState<number>(initialLook.blurAmount);
   // 触って選んだピント。選ぶまでは、写真の真ん中の深度を使う
   const [pickedFocus, setPickedFocus] = useState<number | null>(null);
@@ -134,6 +136,8 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   // スライダーを動かすたびに増やす。動かしている間だけ、プレビューを半分の解像度で描く（useSettled）。
   // フィルターの切り替えや、ピントを触ったときのような一度きりの変更は、初めから細かく描き、描き直しを1回で済ませる
   const [slideTick, setSlideTick] = useState(0);
+  // スライダーに指を置いて動かしている間。途中で指を止めても、細かい描き直しを始めない（その間、指に付いてこなくなるため）
+  const [dragging, setDragging] = useState(false);
   const slide = (apply: (v: number) => void) => (v: number) => {
     setSlideTick((t) => t + 1);
     apply(v);
@@ -145,17 +149,25 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
 
   const images = state.status === "ready" ? state.images : null;
   const hasDepth = images?.depth != null;
-  const focusDepth = pickedFocus ?? (state.status === "ready" ? state.centerDepth : null) ?? 0.5;
+  const centerDepth = (state.status === "ready" ? state.centerDepth : null) ?? 0.5;
+  const focusDepth = pickedFocus ?? centerDepth;
 
-  // スライダーを動かしている間は、LUTを作り直す回数を抑える（1回ごとに33³の表を作るため）
-  // LUT・効果・ぼけの強さは、まとめて同じ瞬間に切り替える。別々に変わると、色・粒子・切り出し・ぼけが
-  // 少しずつずれて現れて、ちらついて見えるため
-  const lookBundle = useMemo(() => ({ params, effects, blurAmount }), [params, effects, blurAmount]);
-  const throttled = useThrottled(lookBundle, LUT_INTERVAL_MS);
+  // スライダーを動かしている間は、半分の解像度・少ない点・粗いLUTで描いて軽くし、指を離して値が落ち着いたら、細かく描き直す
+  const settled = useSettled(slideTick, 150) === slideTick;
+  const sliding = dragging || !settled;
+  // 用意したフィルターの細かいLUTは先に作ってあるので、粗くするのは、自分で色を変えているときだけ
+  const lutSize = sliding && presetId === CUSTOM_ID ? FAST_LUT_SIZE : LUT_SIZE;
+  // 描き直しにかかわる値は、すべてまとめて間引き、同じ瞬間に切り替える。
+  // 1つでも別にすると、指を動かすたびに描き直して重くなり、色・粒子・切り出し・ぼけが少しずつずれて、ちらついて見える
+  const lookBundle = useMemo(
+    () => ({ params, effects, blurAmount, lutStrength, focusRange, pickedFocus, sliding, lutSize }),
+    [params, effects, blurAmount, lutStrength, focusRange, pickedFocus, sliding, lutSize],
+  );
+  const throttled = useThrottled(lookBundle, PREVIEW_INTERVAL_MS);
   // 重い計算（LUT・プレビューの描画）は、選んだ札やメニューの表示を先に出してから行う。端末が重くても、操作が引っかからない
   const shown = useDeferredValue(throttled);
-  const lutParams = shown.params;
-  const lutImage = useMemo(() => makeLutImage(lutToTexture(buildLutCached(lutParams, LUT_SIZE))), [lutParams]);
+  const { params: lutParams, lutSize: shownLutSize } = shown;
+  const lutImage = useMemo(() => makeLutImage(lutToTexture(buildLutCached(lutParams, shownLutSize))), [lutParams, shownLutSize]);
   // 作り直した後は、前のLUTの画像をすぐに手放す
   useEffect(() => () => lutImage.dispose(), [lutImage]);
   // 写真を読み込めなかったことも、お知らせとして出す
@@ -171,24 +183,22 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
 
   // 「フィルターの強さ」は、切り出し以外の効果もまとめて弱める
   const uniforms: LookUniforms = {
-    lutSize: LUT_SIZE,
-    lutStrength,
+    lutSize: shown.lutSize,
+    lutStrength: shown.lutStrength,
     hasDepth,
-    focusDepth,
-    focusRange,
+    focusDepth: shown.pickedFocus ?? centerDepth,
+    focusRange: shown.focusRange,
     blurAmount: shown.blurAmount,
-    ...effectUniforms(shown.effects, lutStrength),
+    ...effectUniforms(shown.effects, shown.lutStrength),
   };
 
-  // スライダーを動かしている間は、半分の解像度で描いて軽くし、止まって0.15秒したら、細かく描き直す
-  const sliding = useSettled(slideTick, 150) !== slideTick;
-  const pixelRatio = sliding ? Math.max(1, PixelRatio.get() / 2) : PixelRatio.get();
+  const pixelRatio = shown.sliding ? Math.max(1, PixelRatio.get() / 2) : PixelRatio.get();
   const preview = useMemo(() => {
     if (!images || view.width === 0 || view.height === 0) return null;
-    return makePreviewImage(images, lutImage, uniforms, view.width, view.height, pixelRatio, gesture.committed);
+    return makePreviewImage(images, lutImage, uniforms, view.width, view.height, pixelRatio, gesture.committed, shown.sliding ? FAST_SAMPLES : MAX_SAMPLES);
     // uniforms は下の値から毎回作るので、中身の値で比べる
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [images, lutImage, view, lutStrength, hasDepth, focusDepth, focusRange, shown, gesture.committed, pixelRatio]);
+  }, [images, lutImage, view, hasDepth, centerDepth, shown, gesture.committed, pixelRatio]);
 
   const placeholder = useFadeOut(preview !== null);
 
@@ -271,6 +281,17 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     setFocusPoint({ x: base.x, y: base.y });
   }
 
+  // 項目を替えるとスライダーを作り直すので、別の指で動かしている途中でも、動かし終えたことにする
+  function choosePanel(next: Panel) {
+    setDragging(false);
+    setPanel(next);
+  }
+
+  function chooseParam(next: Partial<typeof paramOf>) {
+    setDragging(false);
+    setParamOf((s) => ({ ...s, ...next }));
+  }
+
   function choosePreset(id: string) {
     const next = presetStateFor(id);
     if (!next) return;
@@ -278,6 +299,8 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     setParams(next.params);
     setEffects(next.effects);
     setBlurAmount(next.blurAmount);
+    // None では強さのスライダーを動かせない。前のフィルターで下げた強さが残ると、自分の調整まで弱まるので戻す
+    if (id === NO_LOOK_ID) setLutStrength(1);
   }
 
   /** 値を変えて、自分のLUTにする。続けて押しても前の変更を消さないように、前の値から作る */
@@ -348,7 +371,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   // 下のスライダーで動かす項目
   const strength: Param = { value: "strength", label: "Strength", accessibilityLabel: "フィルターの強さ", icon: "filters", min: 0, max: 1, step: 0.05, unit: "%", format: percent, get: () => lutStrength, set: slide(setLutStrength) };
   const lensParams: Param[] = [
-    { value: "blur", label: "Blur", accessibilityLabel: "ぼかしの強さ", icon: "blur", min: 0, max: 1, step: 0.05, unit: "%", format: percent, needsDepth: true, get: () => blurAmount, set: slide(setBlurAmount) },
+    { value: "blur", label: "Blur", accessibilityLabel: "ぼかしの強さ", icon: "blur", min: 0, max: 1, step: 0.02, unit: "%", format: percent, needsDepth: true, get: () => blurAmount, set: slide(setBlurAmount) },
     { value: "range", label: "Focus range", accessibilityLabel: "ピントの範囲", icon: "range", min: 0, max: 0.5, step: 0.05, unit: "%", format: percent, needsDepth: true, get: () => focusRange, set: slide(setFocusRange) },
   ];
   const adjustParams: Param[] = [
@@ -474,7 +497,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
       {/* 上の列：撮り直す、面の切り替え、保存する */}
       <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>
         <ControlButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
-        <OptionRow items={panels} value={panel} onChange={setPanel} accessibilityLabel="仕上げの種類" />
+        <OptionRow items={panels} value={panel} onChange={choosePanel} accessibilityLabel="仕上げの種類" />
         <ControlButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
       </View>
 
@@ -492,7 +515,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
           <OptionRow
             items={lensParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
             value={paramOf.lens}
-            onChange={(v) => setParamOf((s) => ({ ...s, lens: v }))}
+            onChange={(v) => chooseParam({ lens: v })}
             accessibilityLabel="レンズの項目"
           />
         </Reveal>
@@ -500,7 +523,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
           <OptionRow
             items={adjustParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
             value={paramOf.adjust}
-            onChange={(v) => setParamOf((s) => ({ ...s, adjust: v }))}
+            onChange={(v) => chooseParam({ adjust: v })}
             accessibilityLabel="調整の項目"
             scroll={adjustParams.length > 6}
           />
@@ -553,6 +576,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
             format={param.format}
             disabled={!images || (panel === "look" && presetId === NO_LOOK_ID)}
             onChange={param.set}
+            onDragChange={setDragging}
           />
         )}
       </View>

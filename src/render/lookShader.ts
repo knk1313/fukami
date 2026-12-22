@@ -53,6 +53,11 @@ export const HIGHLIGHT_KNEE = Math.pow(HIGHLIGHT_FROM, 2.2);
 /** 白（1 + HIGHLIGHT_GAIN）が、HIGHLIGHT_KNEE から 1 までの幅の何倍の所にあるか */
 const HIGHLIGHT_SPAN = (1 + HIGHLIGHT_GAIN - HIGHLIGHT_KNEE) / (1 - HIGHLIGHT_KNEE);
 
+/** ぼけを集める点の数。保存と、止まっているときのプレビューに使う */
+export const MAX_SAMPLES = 48;
+/** スライダーを動かしている間のプレビューで、ぼけを集める点の数。粗くなる分は、点の間隔に合わせてなだらかにつなぐ */
+export const FAST_SAMPLES = 20;
+
 /**
  * 写真に「深度のぼけ」と「LUT」を当てるシェーダー（SkSL）。
  *
@@ -63,7 +68,7 @@ const HIGHLIGHT_SPAN = (1 + HIGHLIGHT_GAIN - HIGHLIGHT_KNEE) / (1 - HIGHLIGHT_KN
  * - lut：LUTの画像（src/lut/texture.ts の並び）。こちらだけは、LUTの画像の画素の座標で読む
  *
  * ぼけの大きさ（錯乱円の半径）は、ピント面との視差の差に比例させる。
- * 画素ごとに、自分の錯乱円の円板の中から SAMPLES 点を集めて平均する。
+ * 画素ごとに、自分の錯乱円の円板の中から sampleCount 点（多くて SAMPLES 点）を集めて平均する。
  * 集めた点は、その点のぼけが自分まで届くときだけ数える（ピントの合った物が、ぼけた背景ににじまない）。
  * 集めるときは、色をおよそリニアな光に戻し、明るい所を持ち上げてから平均する。明るい点が、丸い玉ぼけとして広がる。
  *
@@ -96,8 +101,9 @@ uniform float frameRadius;
 uniform float catsEye;
 uniform float microContrast;
 uniform float bokehRim;
+uniform float sampleCount;
 
-const int SAMPLES = 48;
+const int SAMPLES = ${MAX_SAMPLES};
 // 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光に広げてから集め、集めた後で白へ収める
 const float HIGHLIGHT_FROM = ${HIGHLIGHT_FROM.toFixed(4)};
 const float HIGHLIGHT_KNEE = ${HIGHLIGHT_KNEE.toFixed(4)};
@@ -203,7 +209,7 @@ float bokehWeight(float rho, float rim, float behind) {
 float4 bokeh(float2 p, float coc) {
   float softness = smoothstep(softFrom * 0.5, softFrom, coc);
   // 点と点の間隔のおよそ。届くかどうかの境目を、この幅でなだらかにする
-  float spacing = max(coc * 0.26, 1.0);
+  float spacing = max(coc * 0.26 * sqrt(float(SAMPLES) / sampleCount), 1.0);
   // 口径食：画面の端ほど、玉ぼけを真ん中へ向かう向きに縮め、レモンの形（猫の目）にする
   float2 fromCenter = p - float2(frameCx, frameCy);
   float edge = clamp(length(fromCenter) / max(frameRadius, 1.0), 0.0, 1.0);
@@ -212,7 +218,8 @@ float4 bokeh(float2 p, float coc) {
   float4 sum = lightAt(p, softness);
   float total = 1.0;
   for (int i = 0; i < SAMPLES; i++) {
-    float t = (float(i) + 0.5) / float(SAMPLES);
+    if (float(i) >= sampleCount) break;
+    float t = (float(i) + 0.5) / sampleCount;
     float r = sqrt(t) * coc;
     float a = float(i) * GOLDEN_ANGLE;
     float2 o = float2(cos(a), sin(a)) * r;
@@ -468,6 +475,8 @@ export interface LookFrame {
   /** 写真の長い辺（画素） */
   longSide: number;
   depthScale: DepthScale;
+  /** ぼけを集める点の数。省くと MAX_SAMPLES */
+  samples?: number;
 }
 
 /** 錯乱円の大きさを決める値（写真の画素） */
@@ -503,6 +512,7 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
     u.catsEye,
     u.microContrast,
     u.bokehRim,
+    Math.min(MAX_SAMPLES, Math.max(1, frame.samples ?? MAX_SAMPLES)),
   ];
 }
 

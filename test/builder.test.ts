@@ -1,4 +1,4 @@
-import { applyLook, buildLut, lookPresets, neutralLook } from "../src/lut";
+import { applyLook, buildLut, buildLutCached, lookPresets, neutralLook } from "../src/lut";
 import { sampleLut } from "../src/lut/sample";
 
 const samples: [number, number, number][] = [
@@ -97,5 +97,16 @@ describe("buildLut と sampleLut", () => {
       const expected = applyLook(params, c);
       sampleLut(lut, c).forEach((v, i) => expect(Math.abs(v - expected[i])).toBeLessThan(0.01));
     }
+  });
+});
+
+describe("buildLutCached", () => {
+  it("同じ写りの、粗いLUTと細かいLUTを、両方覚えておく", () => {
+    const params = { ...neutralLook, contrast: 0.2 };
+    const fine = buildLutCached(params, 9);
+    const coarse = buildLutCached(params, 5);
+    expect(coarse.size).toBe(5);
+    expect(buildLutCached(params, 9)).toBe(fine);
+    expect(buildLutCached(params, 5)).toBe(coarse);
   });
 });

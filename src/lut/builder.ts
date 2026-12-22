@@ -488,16 +488,18 @@ export function buildLut(params: LookParams, size = 33, title = ""): Lut3D {
   return { title, size, domainMin: [0, 0, 0], domainMax: [1, 1, 1], data };
 }
 
-const lutCache = new WeakMap<LookParams, Lut3D>();
+const lutCache = new WeakMap<LookParams, Map<number, Lut3D>>();
 
 /**
- * 同じ params（同じ参照）のLUTを覚えておく。用意したフィルターを選び直すとき、作り直さず、すぐ返す。
- * 返したLUTは書き換えない前提。スライダーで作る、新しい params は覚えない（一度きりのため）
+ * 同じ params（同じ参照）と格子の数のLUTを覚えておく。用意したフィルターを選び直すとき、作り直さず、すぐ返す。
+ * 返したLUTは書き換えない前提。params が使われなくなれば、一緒に消える
  */
 export function buildLutCached(params: LookParams, size = 33): Lut3D {
-  const hit = lutCache.get(params);
-  if (hit && hit.size === size) return hit;
+  const sizes = lutCache.get(params) ?? new Map<number, Lut3D>();
+  const hit = sizes.get(size);
+  if (hit) return hit;
   const made = buildLut(params, size);
-  lutCache.set(params, made);
+  sizes.set(size, made);
+  lutCache.set(params, sizes);
   return made;
 }

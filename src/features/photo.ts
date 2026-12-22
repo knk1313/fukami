@@ -1,6 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { Asset, AssetField, MediaType, Query, requestPermissionsAsync } from "expo-media-library";
+import { Platform } from "react-native";
 
 import FukamiDepth, { type DepthMap, type LoadedPhoto, type MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { parseDepthFloats } from "../render/depthFloat";
@@ -34,7 +35,9 @@ export async function latestPhotoUriAsync(): Promise<string | null> {
       .orderBy({ key: AssetField.CREATION_TIME, ascending: false })
       .limit(1)
       .exe();
-    return asset ? await asset.getUri() : null;
+    if (!asset) return null;
+    // iOS の id は ph:// の場所で、表示する大きさで読める。getUri は、iCloud にある写真を元の大きさで落とすことがある
+    return Platform.OS === "ios" ? asset.id : await asset.getUri();
   } catch {
     return null;
   }
