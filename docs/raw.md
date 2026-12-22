@@ -5,7 +5,7 @@ iPhoneが普通の写真にかける仕上げ（暗い所と明るい所の持�
 ## 流れ
 
 1. RAW（DNG）と普通の写真（JPEG）を、1回のシャッターで一緒に撮る（`FukamiDepthCameraView.swift`）
-2. RAWを現像して、アプリで扱うJPEGにする（`RawDeveloper.swift`）
+2. RAWを現像して、アプリで扱うJPEGにする（`RawDeveloper.swift`）。現像に失敗したときは、撮った1枚を失わないよう、普通の写真を元にして続ける
 3. 普通の写真から深度を取り出す。普通の写真になければ、RAWに付いていないかも見る（`PhotoLoader.loadRaw`）
 4. 普通の写真とRAWのファイルを消す。仕上げの画面では、RAWを現像した写真に深度のぼけとLUTを当てる
 
