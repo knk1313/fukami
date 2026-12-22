@@ -20,6 +20,12 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "@shopify/react-native-skia"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # react-native と同じ版でないと入らない
+      - dependency-name: "@react-native/jest-preset"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # eslint-config-expo が使う eslint-plugin-react が ESLint 10 に対応したら外す
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
