@@ -26,6 +26,9 @@ updates:
       # eslint-config-expo が使う eslint-plugin-react が ESLint 10 に対応したら外す
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint が TypeScript 7 に対応したら外す（今は 6.1 未満まで。上げると lint が起動しない）
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
