@@ -4,10 +4,10 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import MetalKit
 
-/** ファインダーに当てる LUT。size×size×size 個の RGB（r が一番速く変わる、.cube と同じ並び）。JS から渡す */
+/** ファインダーに当てる LUT。size×size×size 個の RGBA（r が一番速く変わる、.cube と同じ並び）の Float32 を base64 にしたもの。JS から渡す */
 struct ViewfinderLut: Record {
   @Field var size: Int = 0
-  @Field var data: [Double] = []
+  @Field var data: String = ""
 }
 
 /**
@@ -81,18 +81,13 @@ final class ViewfinderRenderer: NSObject, AVCaptureVideoDataOutputSampleBufferDe
    */
   func setLut(_ lut: ViewfinderLut?) {
     var filter: CIFilter?
-    if let lut, lut.size >= 2, lut.data.count == lut.size * lut.size * lut.size * 3 {
-      // Core Image の色の立方体は RGBA の Float32 なので、A に1を足して並べ直す
-      let count = lut.size * lut.size * lut.size
-      var rgba = [Float](repeating: 1, count: count * 4)
-      for i in 0..<count {
-        rgba[i * 4] = Float(lut.data[i * 3])
-        rgba[i * 4 + 1] = Float(lut.data[i * 3 + 1])
-        rgba[i * 4 + 2] = Float(lut.data[i * 3 + 2])
-      }
+    if let lut, lut.size >= 2, let rgba = Data(base64Encoded: lut.data),
+      rgba.count == lut.size * lut.size * lut.size * 4 * MemoryLayout<Float>.size
+    {
       let cube = CIFilter.colorCubeWithColorSpace()
       cube.cubeDimension = Float(lut.size)
-      cube.cubeData = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
+      // Core Image の色の立方体は RGBA の Float32 で、渡された並びのまま使える
+      cube.cubeData = rgba
       // LUT は sRGB の値で作っているので、sRGB に直してから引く
       cube.colorSpace = sRGB
       filter = cube

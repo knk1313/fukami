@@ -11,9 +11,13 @@ describe("viewfinderLut", () => {
     const preset = lookPresets.find((p) => p.id === "leica-m6")!;
     const lut = viewfinderLut(preset.id)!;
     expect(lut.size).toBe(33);
-    expect(lut.data).toHaveLength(33 * 33 * 33 * 3);
+    const bytes = Uint8Array.from(atob(lut.data), (c) => c.charCodeAt(0));
+    const rgba = new Float32Array(bytes.buffer);
+    expect(rgba).toHaveLength(33 * 33 * 33 * 4);
     const expected = buildLut(preset.params, 33).data;
-    expect(lut.data[1234]).toBeCloseTo(expected[1234], 6);
+    for (const i of [0, 411, 33 * 33 * 33 - 1]) {
+      expect([...rgba.subarray(i * 4, i * 4 + 4)]).toEqual([...expected.subarray(i * 3, i * 3 + 3), 1]);
+    }
   });
 
   it("同じ写りでは、同じものを返す（ネイティブに渡し直さないため）", () => {

@@ -32,6 +32,26 @@ export function warmViewfinderLuts(delayMs: number, gapMs = 120): () => void {
   return () => clearTimeout(timer);
 }
 
+/** LUT の RGB に A（1）を足し、Float32 の並びを base64 にする（ViewfinderLut.data） */
+function encodeRgba(rgb: Float32Array): string {
+  const count = rgb.length / 3;
+  const rgba = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    rgba[i * 4] = rgb[i * 3];
+    rgba[i * 4 + 1] = rgb[i * 3 + 1];
+    rgba[i * 4 + 2] = rgb[i * 3 + 2];
+    rgba[i * 4 + 3] = 1;
+  }
+  const bytes = new Uint8Array(rgba.buffer);
+  // 一度に渡せる引数の数に上限があるので、分けて文字列にする
+  const CHUNK = 8192;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
 const cache = new Map<string, ViewfinderLut>();
 
 /** 写りの id から、ファインダーに渡すLUTを作る。何も当てない写りと、知らない id では null */
@@ -43,7 +63,7 @@ export function viewfinderLut(lookId: string): ViewfinderLut | null {
   if (!preset) return null;
   // 仕上げる画面と同じものを使い回し、撮った後に作り直さない
   const lut = buildLutCached(preset.params, VIEWFINDER_LUT_SIZE);
-  const made: ViewfinderLut = { size: lut.size, data: Array.from(lut.data) };
+  const made: ViewfinderLut = { size: lut.size, data: encodeRgba(lut.data) };
   cache.set(lookId, made);
   return made;
 }
