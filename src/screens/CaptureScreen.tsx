@@ -21,7 +21,7 @@ import { Shutter } from "../components/Shutter";
 import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import type { IconName } from "../components/Icon";
-import { aspectRatio, type CaptureAspect, fitPortrait, needsCrop, nextZoom, resolveFlash, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
+import { aspectRatio, type CaptureAspect, fitPortrait, isInRect, needsCrop, nextZoom, pointInBox, resolveFlash, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
 import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
 import { editLookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
@@ -193,6 +193,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   // ファインダーの箱の大きさ。切り出すフィルターで、映す範囲を決めるのに使う
   const [box, setBox] = useState({ width: 0, height: 0 });
   const { width: windowWidth } = useWindowDimensions();
+  // 輪を出す所。ファインダーの箱の左上から測る
   const [focusMark, setFocusMark] = useState<{ x: number; y: number; locked: boolean } | null>(null);
   const hasCamera = Platform.OS === "ios";
   // 写真のライブラリの、いちばん新しい写真。「写真から選ぶ」のサムネイルにする。撮る画面を開くたびに読み直す
@@ -237,7 +238,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
 
   function focusAtPoint(x: number, y: number, lock: boolean) {
     lastFocus.current = { x, y };
-    setFocusMark({ x, y, locked: lock });
+    setFocusMark({ ...pointInBox(viewfinderRect(box, aspect, lookId), x, y), locked: lock });
     cameraRef.current?.focusAtAsync(x, y, lock).catch(() => {
       // カメラが閉じている間などは合わせられない。次に触ったときにやり直せばよい
     });
@@ -343,7 +344,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       const uri = await pickPhotoUri();
       return uri ? { placeholderUri: uri, load: FukamiDepth.loadPhotoAsync(uri) } : null;
     });
-  const frame = useAnimatedRect(viewfinderRect(box, aspect, lookId));
+  const shotRect = viewfinderRect(box, aspect, lookId);
+  const frame = useAnimatedRect(shotRect);
   // フィルターや縦横比で映す枠が変わったら、前に合わせた所は枠の中の同じ場所を指さないので、忘れる
   useEffect(() => {
     lastFocus.current = null;
@@ -423,23 +425,24 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
               onLongPress={(e) => focusAt(e, true)}
             />
           ) : null}
-          {focusMark ? (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.ring,
-                {
-                  left: focusMark.x - FOCUS_RING / 2,
-                  top: focusMark.y - FOCUS_RING / 2,
-                  width: FOCUS_RING,
-                  height: FOCUS_RING,
-                  borderRadius: theme.radius.full,
-                  borderColor: theme.control.foreground,
-                },
-              ]}
-            />
-          ) : null}
         </Animated.View>
+        {/* 合わせた所の輪。縦横比を変えて枠が動いても被写体からずれないように、枠ではなく箱に置く。枠の外に出たら出さない */}
+        {focusMark && isInRect(shotRect, focusMark) ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.ring,
+              {
+                left: focusMark.x - FOCUS_RING / 2,
+                top: focusMark.y - FOCUS_RING / 2,
+                width: FOCUS_RING,
+                height: FOCUS_RING,
+                borderRadius: theme.radius.full,
+                borderColor: theme.control.foreground,
+              },
+            ]}
+          />
+        ) : null}
         {/* 撮れないときと、カメラを開けなかったときは、ファインダーの場所に理由を出す */}
         {!hasCamera || camera.status === "error" ? (
           <View style={[StyleSheet.absoluteFill, styles.center, { padding: theme.spacing.l, gap: theme.spacing.s }]}>

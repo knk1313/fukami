@@ -1,4 +1,4 @@
-import { aspectRatio, fitPortrait, needsCrop, nextZoom, resolveFlash, timerSeconds, zoomLabel } from "../src/features/captureAspect";
+import { aspectRatio, fitPortrait, isInRect, needsCrop, nextZoom, pointInBox, resolveFlash, timerSeconds, zoomLabel } from "../src/features/captureAspect";
 import { cropRect } from "../src/render/lookShader";
 
 describe("撮る縦横比", () => {
@@ -55,5 +55,25 @@ describe("タイマーとズーム", () => {
     expect(resolveFlash("on", ["off"])).toBe("off");
     expect(resolveFlash("auto", [])).toBe("off");
     expect(resolveFlash("off", ["off", "auto", "on"])).toBe("off");
+  });
+});
+
+describe("固定した所の輪", () => {
+  // 390px 幅の iPhone のファインダーの箱（左右に12pxの余白、3:4）
+  const box = { left: 0, top: 0, width: 366, height: 488 };
+  const square = fitPortrait(box, aspectRatio("1:1"));
+
+  it("1:1 の枠で触った所を箱の位置に直し、4:3 に戻しても同じ被写体を指す", () => {
+    // 1:1 の枠は、箱の上から61px下がる。枠の左上から測ったまま使うと、戻したときに61pxずれる
+    expect(square.top).toBe(61);
+    expect(pointInBox(square, 100, 50)).toEqual({ x: 100, y: 111 });
+    expect(pointInBox(box, 100, 50)).toEqual({ x: 100, y: 50 });
+  });
+
+  it("切り落とされた所にある輪は、枠の外と判断する", () => {
+    expect(isInRect(square, { x: 100, y: 60 })).toBe(false);
+    expect(isInRect(square, { x: 100, y: 61 })).toBe(true);
+    expect(isInRect(square, { x: 100, y: 428 })).toBe(false);
+    expect(isInRect(box, { x: 100, y: 60 })).toBe(true);
   });
 });

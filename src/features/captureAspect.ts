@@ -49,6 +49,16 @@ export function fitPortrait(rect: Rect, ratio: number | null): Rect {
   return { left: rect.left + (rect.width - width) / 2, top: rect.top, width, height: rect.height };
 }
 
+/** 映している枠（rect）の左上から測った点を、ファインダーの箱の左上から測った点に直す。枠を縮めても映像は動かないので、箱で持てば同じ被写体を指し続ける */
+export function pointInBox(rect: Rect, x: number, y: number): { x: number; y: number } {
+  return { x: rect.left + x, y: rect.top + y };
+}
+
+/** 箱の左上から測った点が、映している枠（rect）の中にあるか */
+export function isInRect(rect: Rect, p: { x: number; y: number }): boolean {
+  return p.x >= rect.left && p.y >= rect.top && p.x <= rect.left + rect.width && p.y <= rect.top + rect.height;
+}
+
 /** タイマーの秒数。off は 0 */
 export function timerSeconds(value: string): number {
   const n = Number(value);
