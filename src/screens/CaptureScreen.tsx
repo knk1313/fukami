@@ -9,7 +9,6 @@ import FukamiDepth, {
   type FlashMode,
   type DepthCameraViewRef,
   type LoadedPhoto,
-  type RawFormat,
 } from "../../modules/fukami-depth";
 import { Capsule } from "../components/Capsule";
 import { ControlButton } from "../components/ControlButton";
@@ -91,12 +90,8 @@ type CameraState =
   | { status: "starting" }
   | {
       status: "ready";
-      depthSupported: boolean;
-      rawFormat: RawFormat;
       /** 触った場所にピントや露出を合わせられるか */
       pointOfInterest: boolean;
-      /** ファインダーに写りを当てられるか */
-      lutSupported: boolean;
       /** 選べる表示の倍率 */
       zoomOptions: number[];
       /** 選べるフラッシュ */
@@ -393,10 +388,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
                 rawSkipped.current = null;
                 setCamera({
                   status: "ready",
-                  depthSupported: nativeEvent.depthSupported,
-                  rawFormat: nativeEvent.rawFormat,
                   pointOfInterest: nativeEvent.pointOfInterest,
-                  lutSupported: nativeEvent.viewfinderLutSupported,
                   zoomOptions: nativeEvent.zoomOptions,
                   flashModes: nativeEvent.flashModes,
                 });

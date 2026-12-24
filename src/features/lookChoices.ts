@@ -23,8 +23,3 @@ export const lookChips: readonly LookChip[] = lookPresets.map((p) => ({
 
 /** 撮る画面と仕上げる画面の札。先頭に、フィルターを当てない None を置く */
 export const editLookChips: readonly LookChip[] = [{ id: NO_LOOK_ID, name: NO_LOOK_NAME, short: "N", kind: "none" }, ...lookChips];
-
-/** フィルターの種類を決める。分からない id と None は color の側で見せる */
-export function kindOfLook(id: string | null): LookKind {
-  return lookChips.find((c) => c.id === id)?.kind === "mono" ? "mono" : "color";
-}
