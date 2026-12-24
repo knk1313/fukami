@@ -1,4 +1,4 @@
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { Asset, AssetField, MediaType, Query, requestPermissionsAsync } from "expo-media-library";
 import { Platform } from "react-native";
@@ -8,11 +8,26 @@ import { parseDepthFloats } from "../render/depthFloat";
 import { cachedFilesOf } from "./photoCache";
 
 /**
+ * 写真を選ぶ画面（expo-image-picker）が、選んだ写真を元の大きさのまま写しておく置き場所を空にする。
+ * 自分では消さないので、放っておくと、選んだ枚数だけ溜まる。消えるのは写しだけで、写真のライブラリの写真には触らない
+ */
+function clearPickedCopies(): void {
+  try {
+    const copies = new Directory(Paths.cache, "ImagePicker");
+    if (copies.exists) copies.delete();
+  } catch {
+    // 消せなくても、写真は選べる。次に選ぶときに、もう一度消す
+  }
+}
+
+/**
  * 写真のライブラリから1枚選び、その場所を返す。選ばなかったときは null。
  * iOS では、深度が残るように、変換しない元の形式（HEICなど）で受け取る。
- * 読み込み（FukamiDepth.loadPhotoAsync）は呼ぶ側で行う。読み込みを待たずに、仕上げる画面を先に開くため
+ * 読み込み（FukamiDepth.loadPhotoAsync）は呼ぶ側で行う。読み込みを待たずに、仕上げる画面を先に開くため。
+ * 前に選んだ写真の写しは、仕上げる画面が代わりの絵として使い終えている、選ぶ直前に消す
  */
 export async function pickPhotoUri(): Promise<string | null> {
+  clearPickedCopies();
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: "images",
     quality: 1,
