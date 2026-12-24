@@ -118,8 +118,11 @@ main() {
 
   require_command git node npm npx pod xcodebuild xcrun plutil launchctl
 
-  # 前の設定の値を引き継ぎ、引数で渡した値で上書きする
+  # 前の設定の値を引き継ぎ、引数で渡した値で上書きする。
+  # PATH だけは引き継がない。load_config が前の設定の PATH に差し替えるので、今のターミナルの PATH に戻してから控える
+  local current_path="$PATH"
   load_config
+  PATH="$current_path"
   team="${team:-${FUKAMI_TEAM_ID:-}}"
   device="${device:-${FUKAMI_DEVICE:-}}"
   [ -n "$team" ] || die "--team（Xcode の Personal Team の ID）を付けてください"
