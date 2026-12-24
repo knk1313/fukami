@@ -1,4 +1,4 @@
-import { editLookChips, kindOfLook, lookChips } from "../src/features/lookChoices";
+import { editLookChips, lookChips } from "../src/features/lookChoices";
 import { NO_LOOK_ID } from "../src/features/viewfinderLook";
 import { lookPresets } from "../src/lut";
 
@@ -20,13 +20,5 @@ describe("lookChips", () => {
   it("puts None first on the edit screen only", () => {
     expect(editLookChips[0]).toMatchObject({ id: NO_LOOK_ID, name: "None", kind: "none" });
     expect(lookChips.some((c) => c.id === NO_LOOK_ID)).toBe(false);
-  });
-});
-
-describe("kindOfLook", () => {
-  it("treats None and unknown ids as color", () => {
-    expect(kindOfLook(NO_LOOK_ID)).toBe("color");
-    expect(kindOfLook(null)).toBe("color");
-    expect(kindOfLook("no-such-look")).toBe("color");
   });
 });

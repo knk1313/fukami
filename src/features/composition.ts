@@ -40,12 +40,6 @@ export const GUIDES: readonly Guide[] = [
 /** プルダウンで「線なし」を表す id */
 export const NO_GUIDE_ID = "none";
 
-/** プルダウンの選択肢。並びは`GUIDES`の順で、最後に「線なし」 */
-export const guideChoices: readonly { id: string; label: string }[] = [
-  ...GUIDES.map((g) => ({ id: g.id, label: g.name })),
-  { id: NO_GUIDE_ID, label: "なし" },
-];
-
 /** プルダウンで選んだ id を、線の種類に直す。「線なし」と、知らない id は null */
 export function guideFromChoice(id: string): GuideId | null {
   return GUIDES.find((g) => g.id === id)?.id ?? null;

@@ -7,16 +7,12 @@ import type { TextStyle } from "react-native";
 
 /** 色。写真の後ろを真っ黒にした、暗い組。使っているものだけを持つ */
 const colors = {
-  background: "#121212",
-  card: "#1c1c1c",
   muted: "#292929",
   secondary: "#212121",
-  accent: "#333333",
   foreground: "#f5f5f5",
   "muted-foreground": "#919191",
   "secondary-foreground": "#f5f5f5",
   icon: "#737373",
-  border: "#333333",
   overlay: "#000000",
   "info-solid": "#008da6",
   "danger-solid": "#ec0000",
@@ -52,13 +48,8 @@ export interface StageTheme {
   stage: {
     /** 写真とファインダーの後ろ。写真の色を見やすくするため、真っ黒にする */
     background: string;
-    /** 調整の部品を載せる面 */
-    sheet: string;
-    /** fukami の部品（選択肢、スライダーのつまみ）で、選んでいる所の面と文字 */
+    /** 仕上げる写真の、ピントを合わせた所に出す輪 */
     selected: string;
-    selectedForeground: string;
-    /** 写真の上に重ねる小さな札の面 */
-    capsule: string;
   };
   /**
    * 撮る画面と仕上げる画面の操作の部品（丸いボタン、札、スライダー）。camera-app-ui-template の DESIGN.md の値。
@@ -109,17 +100,13 @@ export interface StageTheme {
   };
   /** ファインダーと仕上げる写真の枠。左右の余白と、角の丸み */
   viewfinder: { inset: number; radius: number };
-  /** 写真の上に浮かぶ暗い板（プルダウンメニューの面、トースト）。iPhone のメニューと通知に寄せた、fukami だけの値 */
+  /** 写真の上に浮かぶ暗い板（トースト）。iPhone の通知に寄せた、fukami だけの値 */
   float: {
     background: string;
     /** background を不透明にした色。板の上の小さな印の縁取りに使う */
     solid: string;
     /** 板の縁の線 */
     border: string;
-    /** 項目の間の線 */
-    divider: string;
-    /** 押している項目の面 */
-    pressed: string;
     /** 板の上の文字と線 */
     foreground: string;
     /** 補足の文字 */
@@ -143,10 +130,7 @@ const STAGE_THEME: StageTheme = {
   hitSize: HIT_SIZE,
   stage: {
     background: colors.overlay,
-    sheet: colors.card,
     selected: colors.foreground,
-    selectedForeground: colors.background,
-    capsule: colors.accent,
   },
   control: {
     surface: "#131313",
@@ -181,8 +165,6 @@ const STAGE_THEME: StageTheme = {
     background: "rgba(44,44,46,0.94)",
     solid: "rgb(44,44,46)",
     border: "rgba(255,255,255,0.14)",
-    divider: "rgba(255,255,255,0.18)",
-    pressed: "rgba(255,255,255,0.12)",
     foreground: "#ffffff",
     secondary: "rgba(255,255,255,0.72)",
     tertiary: "rgba(255,255,255,0.5)",
