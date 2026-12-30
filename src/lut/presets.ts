@@ -64,23 +64,10 @@ export const lookPresets: readonly LookPreset[] = [
     id: "leica-m6",
     name: "Film",
     description:
-      "Kodak Portra 400 を目安にした写り。コントラストは少し低く、黒は締めたまま暗部を少し持ち上げ、白はなだらかに淡く飛ばす。肌は明るく、緑は落ち着かせ、細かい粒子を乗せる",
+      "Kodak Portra 400 のフィルムのデータ（spektrafilm）から計算した色。印画紙に焼いた色を元にして、弱い周辺減光と細かい粒子を乗せる",
     lens: { lens: "Summicron 50mm f/2", focalMm: 50, fNumber: 2 },
     blurAmount: 0.18,
-    params: {
-      ...neutralLook,
-      temperature: 0.06,
-      contrast: -0.1,
-      tone: 0.25,
-      shadowLift: 0.2,
-      rolloff: 0.6,
-      colorBands: {
-        ...neutralColorBands,
-        orange: { hue: 0, sat: -0.05, light: 0.05 },
-        green: { hue: -5, sat: -0.1, light: 0 },
-        blue: { hue: -4, sat: -0.05, light: 0 },
-      },
-    },
+    params: { ...neutralLook, base: "portra400" },
     // Portra はハレーション防止層があるので、光のにじみは弱くする
     effects: { ...neutralEffects, glow: 0.15, grain: 0.35, vignette: 0.25, catsEye: 0.4, bokehRim: -0.5 },
   },

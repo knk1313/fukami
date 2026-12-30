@@ -34,7 +34,7 @@
         "expo-media-library",
         {
           "photosPermission": "Used to pick photos with depth and finish them. Photos never leave your device.",
-          "savePhotosPermission": "Used to save finished photos as new photos. Your originals are never changed.",
+          "savePhotosPermission": "Used to save your RAW captures and finished photos as new photos. Your originals are never changed.",
           "granularPermissions": ["photo"]
         }
       ],

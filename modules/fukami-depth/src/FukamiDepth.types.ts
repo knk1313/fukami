@@ -34,6 +34,12 @@ export interface DepthMap {
   sourceHeight: number;
 }
 
+/** RAWの現像で、白より明るい光を白へ収めたときの値（光の量）。knee より上を、headroom が1になるように収めてある */
+export interface HighlightRange {
+  knee: number;
+  headroom: number;
+}
+
 /** 向きを直した写真。depth は、深度が入っていた写真だけにある */
 export interface LoadedPhoto {
   uri: string;
@@ -42,6 +48,8 @@ export interface LoadedPhoto {
   depth?: DepthMap;
   /** RAWを現像した写真なら true（docs/raw.md） */
   fromRaw?: boolean;
+  /** RAWの現像で、白より明るい光を白へ収めた写真だけにある */
+  highlight?: HighlightRange;
 }
 
 /** 写真から深度を推定するモデルの状態。ready は落としてある、missing はまだ、unsupported はこの端末では推定できない */

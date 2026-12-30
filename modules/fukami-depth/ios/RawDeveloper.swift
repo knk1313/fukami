@@ -63,6 +63,8 @@ enum RawDeveloper {
   struct Developed {
     let width: Int
     let height: Int
+    /** 白へ収めたときの、画像の一番明るい値（光の量）。収めなかったら nil */
+    let headroom: CGFloat?
   }
 
   /**
@@ -89,7 +91,7 @@ enum RawDeveloper {
     // シェーダーとLUTは sRGB として計算するので、sRGB で書き出す（docs/raw.md）
 
     // 白より明るく残った光を、白へなだらかに収める（白で切ると、空や光の当たった肌が平らに飛ぶため）
-    let shaped = rolledOff(image, context: context)
+    let (shaped, headroom) = rolledOff(image, context: context)
     // 左上が原点になるように動かす（JPEGに書くときに余白が出ないように）
     let placed = shaped.transformed(by: CGAffineTransform(translationX: -shaped.extent.minX, y: -shaped.extent.minY))
 
@@ -98,16 +100,20 @@ enum RawDeveloper {
       CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 1.0
     ]
     try context.writeJPEGRepresentation(of: placed, to: url, colorSpace: srgb, options: options)
-    return Developed(width: Int(placed.extent.width.rounded()), height: Int(placed.extent.height.rounded()))
+    return Developed(width: Int(placed.extent.width.rounded()), height: Int(placed.extent.height.rounded()), headroom: headroom)
   }
 
-  /** 画像の一番明るい値が1を越えていれば、白へなだらかに収める。越えていなければ、そのまま返す */
-  private static func rolledOff(_ image: CIImage, context: CIContext) -> CIImage {
-    guard Settings.extendedRange > 0, let kernel = shoulderKernel else { return image }
+  /**
+   画像の一番明るい値が1を越えていれば、白へなだらかに収める。越えていなければ、そのまま返す。
+   収めたときだけ、使った headroom も返す
+   */
+  private static func rolledOff(_ image: CIImage, context: CIContext) -> (image: CIImage, headroom: CGFloat?) {
+    guard Settings.extendedRange > 0, let kernel = shoulderKernel else { return (image, nil) }
     let headroom = brightest(image, context: context)
     let knee = CGFloat(Settings.highlightKnee)
-    guard headroom > 1.001 else { return image }
-    return kernel.apply(extent: image.extent, arguments: [image, knee, headroom]) ?? image
+    guard headroom > 1.001 else { return (image, nil) }
+    guard let shaped = kernel.apply(extent: image.extent, arguments: [image, knee, headroom]) else { return (image, nil) }
+    return (shaped, headroom)
   }
 
   /**

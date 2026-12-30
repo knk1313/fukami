@@ -5,7 +5,19 @@ export const CLARITY_GAIN = 1.5;
 /** 光のにじみの強さ。glow が1のとき、集めた光を何倍にして足すか */
 export const GLOW_GAIN = 0.9;
 /** 光のにじみを集める半径。soft の「大きくぼかす所の目安」（softFrom）の何倍か */
-export const GLOW_RADIUS_PER_SOFT_FROM = 0.8;
+export const GLOW_RADIUS_PER_SOFT_FROM = 0.4;
+/**
+ * 光のにじみの色（RGB の比）。フィルムのハレーションらしい赤〜橙。ベース面で反射した光は、赤の層に最も強く、緑に弱く写り、
+ * 青にはほぼ写らない。spektrafilm の既定のハレーションの強さの比 0.05 : 0.015 : 0 に合わせた
+ */
+export const GLOW_TINT: readonly [number, number, number] = [1.0, 0.3, 0.0];
+/** 手前のぼけで、点の錯乱円が集める半径より小さいときに、1点が覆う割合を何倍まで増やすか（面積の比の上限） */
+export const FG_AREA_MAX = 4;
+/**
+ * 手前のぼけが届く物を探す輪の数。半径は、ぼけの上限から 1/√2 倍ずつ小さくする（5つで、上限の 1〜1/4）。
+ * 輪の間を広げると、弱くぼけた手前の物のぼけが、途中で切れる
+ */
+export const FG_PROBE_RINGS = 5;
 /**
  * 周辺減光の強さ。vignette が1のとき、四隅を何段（光の量の半分を1段）暗くするか。
  * 明るいレンズの開放の四隅は、およそ1.5〜2段落ちる
@@ -70,7 +82,9 @@ export const FAST_SAMPLES = 20;
  * ぼけの大きさ（錯乱円の半径）は、ピント面との視差の差に比例させる。
  * 画素ごとに、自分の錯乱円の円板の中から sampleCount 点（多くて SAMPLES 点）を集めて平均する。
  * 集めた点は、その点のぼけが自分まで届くときだけ数える（ピントの合った物が、ぼけた背景ににじまない）。
+ * ピントより手前の物のぼけが届く画素では、手前の層だけを別に集めて、上から重ねる（ピントの合った物の上にも広がる）。
  * 集めるときは、色をおよそリニアな光に戻し、明るい所を持ち上げてから平均する。明るい点が、丸い玉ぼけとして広がる。
+ * RAWの現像で白より明るい光を収めた写真（hdrHeadroom > 1）では、持ち上げる代わりに、現像の曲線を逆にたどって元の光に戻す。
  *
  * uniform の並びを変えたら、lookUniforms も合わせて直す。
  */
@@ -102,6 +116,8 @@ uniform float catsEye;
 uniform float microContrast;
 uniform float bokehRim;
 uniform float sampleCount;
+uniform float hdrKnee;
+uniform float hdrHeadroom;
 
 const int SAMPLES = ${MAX_SAMPLES};
 // 玉ぼけ。明るさが HIGHLIGHT_FROM を越えた所を、白で 1 + HIGHLIGHT_GAIN 倍の光に広げてから集め、集めた後で白へ収める
@@ -124,6 +140,9 @@ const float MICRO_CONTRAST_RADIUS = ${MICRO_CONTRAST_RADIUS.toFixed(4)};
 const float BOKEH_RIM_GAIN = ${BOKEH_RIM_GAIN.toFixed(4)};
 const float BOKEH_CENTER_FALLOFF = ${BOKEH_CENTER_FALLOFF.toFixed(4)};
 const float BOKEH_RIM_FROM = ${BOKEH_RIM_FROM.toFixed(4)};
+const float FG_AREA_MAX = ${FG_AREA_MAX.toFixed(4)};
+const int FG_PROBE_RINGS = ${FG_PROBE_RINGS};
+const float3 GLOW_TINT = float3(${GLOW_TINT.map((v) => v.toFixed(4)).join(", ")});
 const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 // 黄金角。円板の中に、点を偏りなく並べる
 const float GOLDEN_ANGLE = 2.39996323;
@@ -178,10 +197,44 @@ float shoulderY(float x) {
   return HIGHLIGHT_KNEE + (1.0 - HIGHLIGHT_KNEE) * t;
 }
 
-// 写真の色（sRGB、アルファを掛けた値）を、およそリニアな光にし、明るい所を広げる。色相は変えない
+// sRGB の色と光の量を行き来する正しい式。RAWの曲線を戻す道で使う
+float3 srgbToLinear(float3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)), step(float3(0.04045), c));
+}
+
+float3 linearToSrgb(float3 c) {
+  return mix(c * 12.92, 1.055 * pow(c, float3(1.0 / 2.4)) - 0.055, step(float3(0.0031308), c));
+}
+
+// 現像で白へ収めた光を、元の光に戻す（JS の rawHighlightExpand と同じ）。RGB は同じ割合で変える
+float3 rawExpand(float3 rgb) {
+  float m = max(max(rgb.r, rgb.g), rgb.b);
+  if (m <= hdrKnee) return rgb;
+  float s = 1.0 - hdrKnee;
+  float w = (hdrHeadroom - hdrKnee) / s;
+  float u = clamp((m - hdrKnee) / s, 0.0, 1.0);
+  float t = w * w * 0.5 * (sqrt((1.0 - u) * (1.0 - u) + 4.0 * u / (w * w)) - (1.0 - u));
+  return rgb * ((hdrKnee + s * t) / m);
+}
+
+// 元の光を、現像と同じ曲線で白へ収める（Shoulder.ci.metal と同じ式）
+float3 rawShoulder(float3 rgb) {
+  float m = max(max(rgb.r, rgb.g), rgb.b);
+  if (m <= hdrKnee) return rgb;
+  float s = 1.0 - hdrKnee;
+  float w = (hdrHeadroom - hdrKnee) / s;
+  float t = (min(m, hdrHeadroom) - hdrKnee) / s;
+  return rgb * ((hdrKnee + s * t * (1.0 + t / (w * w)) / (1.0 + t)) / m);
+}
+
+// 写真の色（sRGB、アルファを掛けた値）を、リニアな光にする。
+// RAWの曲線があれば逆にたどって戻し、なければ、およその式で光にして明るい所を広げる。色相は変えない
 float4 lightAt(float2 q, float softness) {
   float4 c = sourceAt(q, softness);
   float a = max(c.a, 0.0001);
+  if (hdrHeadroom > 1.0) {
+    return float4(rawExpand(srgbToLinear(clamp(c.rgb / a, 0.0, 1.0))) * c.a, c.a);
+  }
   float3 rgb = pow(clamp(c.rgb / a, 0.0, 1.0), float3(2.2));
   float y = dot(rgb, LUMA);
   float3 light = y > HIGHLIGHT_KNEE ? rgb * (expandY(y) / y) : rgb;
@@ -192,6 +245,9 @@ float4 lightAt(float2 q, float softness) {
 float4 toColor(float4 light) {
   float a = max(light.a, 0.0001);
   float3 rgb = light.rgb / a;
+  if (hdrHeadroom > 1.0) {
+    return float4(linearToSrgb(clamp(rawShoulder(rgb), 0.0, 1.0)) * light.a, light.a);
+  }
   float y = dot(rgb, LUMA);
   if (y > HIGHLIGHT_KNEE) rgb *= shoulderY(y) / y;
   rgb = pow(clamp(rgb, 0.0, 1.0), float3(1.0 / 2.2));
@@ -206,7 +262,8 @@ float bokehWeight(float rho, float rim, float behind) {
   return 1.0 + s * BOKEH_CENTER_FALLOFF * rho * rho;
 }
 
-float4 bokeh(float2 p, float coc) {
+// p のまわりの円板から集めて、ぼけた色にする。skipNear が 1 なら、手前のぼけた点は数えない（foreground で重ねる）
+float4 bokeh(float2 p, float coc, float skipNear) {
   float softness = smoothstep(softFrom * 0.5, softFrom, coc);
   // 点と点の間隔のおよそ。届くかどうかの境目を、この幅でなだらかにする
   float spacing = max(coc * 0.26 * sqrt(float(SAMPLES) / sampleCount), 1.0);
@@ -229,25 +286,102 @@ float4 bokeh(float2 p, float coc) {
     float w = clamp((cq - r) / spacing + 1.0, 0.0, 1.0);
     // その点のぼけの円板の、どの辺りが自分に重なるかで、明るさのむらを付ける
     if (bokehRim != 0.0) w *= bokehWeight(clamp(r / max(cq, 1.0), 0.0, 1.0), bokehRim, dq < focusDepth ? 1.0 : 0.0);
+    if (skipNear > 0.5 && dq > focusDepth && cq > 0.5) w = 0.0;
     sum += lightAt(q, softness) * w;
     total += w;
   }
   return toColor(sum / total);
 }
 
-// 光のにじみ。soft（少しぼかした写真）の明るい所を、まわりの8方向から集めて、スクリーンで重ねる
+// 手前の物のぼけが p まで届くかを、深度を、半径の違う FG_PROBE_RINGS 個の輪の8方向で読んで調べる。
+// 届く点があれば、その錯乱円の半径の最大を返す。なければ 0
+float foregroundReach(float2 p) {
+  if (cocLimit < 1.0) return 0.0;
+  float reach = 0.0;
+  float radius = cocLimit;
+  for (int ring = 0; ring < FG_PROBE_RINGS; ring++) {
+    for (int k = 0; k < 8; k++) {
+      // 輪ごとに角度をずらして、読む向きが重ならないようにする
+      float a = float(k) * 0.785398 + float(ring) * 0.39;
+      float dq = depthAt(p + float2(cos(a), sin(a)) * radius);
+      float cq = cocAt(dq);
+      if (dq > focusDepth && cq >= radius * 0.85) reach = max(reach, cq);
+    }
+    radius *= 0.70710678;
+  }
+  return reach;
+}
+
+// 手前の層だけを半径 reach の円板から集めて、下の色に重ねる。cover には、手前の層が覆う割合を返す。
+// 隠れた背景は補わない。自分が手前の画素（near0）では、手前でない点を背景の見積もりにして下に敷く
+float4 foreground(float2 p, float reach, float near0, float4 base, out float cover) {
+  cover = 0.0;
+  float softness = smoothstep(softFrom * 0.5, softFrom, reach);
+  float spacing = max(reach * 0.26 * sqrt(float(SAMPLES) / sampleCount), 1.0);
+  float2 fromCenter = p - float2(frameCx, frameCy);
+  float edge = clamp(length(fromCenter) / max(frameRadius, 1.0), 0.0, 1.0);
+  float squeeze = catsEye * CATS_EYE_MAX * pow(edge, 1.5);
+  float2 radial = length(fromCenter) > 0.5 ? normalize(fromCenter) : float2(0.0);
+  float4 front = float4(0.0);
+  float frontTotal = 0.0;
+  float covered = 0.0;
+  float4 back = float4(0.0);
+  float backTotal = 0.0;
+  float c0 = cocAt(depthAt(p));
+  if (near0 > 0.5) {
+    float area = min(reach * reach / max(c0 * c0, 1.0), FG_AREA_MAX);
+    float w = area * bokehWeight(0.0, bokehRim, 0.0);
+    front += lightAt(p, softness) * w;
+    frontTotal += w;
+    covered += area;
+  }
+  for (int i = 0; i < SAMPLES; i++) {
+    if (float(i) >= sampleCount) break;
+    float t = (float(i) + 0.5) / sampleCount;
+    float r = sqrt(t) * reach;
+    float a = float(i) * GOLDEN_ANGLE;
+    float2 o = float2(cos(a), sin(a)) * r;
+    float2 q = p + o - radial * dot(o, radial) * squeeze;
+    float dq = depthAt(q);
+    float cq = cocAt(dq);
+    bool nearQ = dq > focusDepth && cq > 0.5;
+    float reachW = nearQ ? clamp((cq - r) / spacing + 1.0, 0.0, 1.0) : 0.0;
+    if (reachW > 0.0) {
+      // 錯乱円が小さい点ほど、狭い所に光が集まるので、面積の比で強く数える
+      float area = min(reach * reach / max(cq * cq, 1.0), FG_AREA_MAX);
+      float w = reachW * area * bokehWeight(clamp(r / max(cq, 1.0), 0.0, 1.0), bokehRim, 0.0);
+      front += lightAt(q, softness) * w;
+      frontTotal += w;
+      covered += reachW * area;
+    } else if (near0 > 0.5 && !nearQ) {
+      // 背景の見積もりには、手前でない点だけを入れる（自分まで届かない手前の点を混ぜると、わずかに手前の面までぼける）
+      back += lightAt(q, softness);
+      backTotal += 1.0;
+    }
+  }
+  if (frontTotal <= 0.0) return base;
+  cover = clamp(covered / (sampleCount + 1.0), 0.0, 1.0);
+  float4 frontColor = toColor(front / frontTotal);
+  float4 under = base;
+  // 背景の見積もりは、半径 reach で集めた色。自分のぼけが小さいうちは、自分の色のままにして、なだらかにつなぐ
+  if (near0 > 0.5 && backTotal > 0.0) under = mix(base, toColor(back / backTotal), smoothstep(0.5, 1.5, c0));
+  return mix(under, frontColor, cover);
+}
+
+// 光のにじみ。soft（少しぼかした写真）の明るい所を、真ん中とまわりの8方向から集めて、スクリーンで重ねる
+float3 glowSource(float2 q) {
+  float3 c = float3(soft.eval(q).rgb);
+  return c * smoothstep(HIGHLIGHT_FROM, 1.0, dot(c, LUMA));
+}
+
 float3 glowAt(float2 p) {
   float radius = softFrom * GLOW_RADIUS_PER_SOFT_FROM;
-  float3 sum = float3(0.0);
+  float3 ring = float3(0.0);
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398;
-    float2 q = p + float2(cos(a), sin(a)) * radius;
-    float3 c = float3(soft.eval(q).rgb);
-    float luma = dot(c, LUMA);
-    sum += c * smoothstep(HIGHLIGHT_FROM, 1.0, luma);
+    ring += glowSource(p + float2(cos(a), sin(a)) * radius);
   }
-  // 光は、少し暖かい色でにじませる
-  return sum / 8.0 * float3(1.0, 0.93, 0.86);
+  return (glowSource(p) * 0.4 + ring / 8.0 * 0.6) * GLOW_TINT;
 }
 
 // 格子点ごとの乱数（-0.5〜0.5）
@@ -270,10 +404,18 @@ float valueNoise(float2 x) {
 half4 main(float2 p) {
   half4 color = photo.eval(p);
   float coc = 0.0;
+  float cover = 0.0;
   if (hasDepth > 0.5) {
-    coc = cocAt(depthAt(p));
-    if (coc > 0.5) {
-      color = half4(mix(float4(color), bokeh(p, coc), smoothstep(0.5, 1.5, coc)));
+    float d0 = depthAt(p);
+    coc = cocAt(d0);
+    bool near0 = d0 > focusDepth && coc > 0.5;
+    float reach = max(near0 ? coc : 0.0, foregroundReach(p));
+    if (!near0 && coc > 0.5) {
+      color = half4(mix(float4(color), bokeh(p, coc, reach > 0.5 ? 1.0 : 0.0), smoothstep(0.5, 1.5, coc)));
+    }
+    if (reach > 0.5) {
+      float4 over = foreground(p, reach, near0 ? 1.0 : 0.0, float4(color), cover);
+      color = half4(mix(float4(color), over, smoothstep(0.5, 1.5, reach)));
     }
   }
   // 途中の計算は float3 で通し、half との往復による丸め誤差の蓄積を避ける
@@ -282,7 +424,7 @@ half4 main(float2 p) {
   float3 rgb = float3(color.rgb) / a;
 
   // ぼけた所には、輪郭を立たせる効果をかけない
-  float sharpZone = 1.0 - smoothstep(0.5, 1.5, coc);
+  float sharpZone = (1.0 - smoothstep(0.5, 1.5, coc)) * (1.0 - cover);
 
   // 局所コントラスト：写真と、少しぼかした写真の明るさの差を強める。明るさだけに足すので、色の縁は出ない
   if (clarity > 0.0) {
@@ -467,6 +609,15 @@ export function cropRect(width: number, height: number, crop: CropKind): CropRec
   return { x: Math.round((width - w) / 2), y: Math.round((height - h) / 2), width: w, height: h };
 }
 
+/**
+ * RAWの現像で、白より明るい光を白へ収めたときの値（光の量）。ネイティブが返す LoadedPhoto.highlight と同じ形。
+ * 見比べのスクリプトが src だけを JavaScript にできるよう、modules からは読み込まず、ここにも型を置く
+ */
+export interface HighlightRange {
+  knee: number;
+  headroom: number;
+}
+
 /** 写真ごとに決まる、シェーダーの値 */
 export interface LookFrame {
   /** 写真の大きさ（画素） */
@@ -477,6 +628,8 @@ export interface LookFrame {
   depthScale: DepthScale;
   /** ぼけを集める点の数。省くと MAX_SAMPLES */
   samples?: number;
+  /** RAWの現像で、白より明るい光を収めたときの値。省くか null なら、使わない */
+  highlight?: HighlightRange | null;
 }
 
 /** 錯乱円の大きさを決める値（写真の画素） */
@@ -490,6 +643,9 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
   const { cocPerUnit, cocLimit } = cocParams(u, frame.longSide);
   const softFrom = SOFT_FROM_SIGMAS * SOFT_SIGMA_RATIO * frame.longSide;
   const rect = cropRect(frame.width, frame.height, u.crop);
+  const highlight = frame.highlight;
+  const hdrKnee = highlight ? Math.min(0.99, Math.max(0, highlight.knee)) : 1;
+  const hdrHeadroom = highlight ? Math.min(16, Math.max(1, highlight.headroom)) : 1;
   return [
     u.lutSize,
     u.lutStrength,
@@ -513,6 +669,8 @@ export function lookUniforms(u: LookUniforms, frame: LookFrame): number[] {
     u.microContrast,
     u.bokehRim,
     Math.min(MAX_SAMPLES, Math.max(1, frame.samples ?? MAX_SAMPLES)),
+    hdrKnee,
+    hdrHeadroom,
   ];
 }
 
@@ -564,6 +722,40 @@ export function highlightToColor(light: Rgb): Rgb {
   const y = luma(light);
   const k = y > HIGHLIGHT_KNEE ? shoulderY(y) / y : 1;
   return light.map((v) => Math.pow(Math.min(Math.max(v * k, 0), 1), 1 / 2.2)) as Rgb;
+}
+
+const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+const srgbToLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const linearToSrgb = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+
+/**
+ * シェーダーの RAW の道の lightAt と同じ計算（アルファは 1 とする）。
+ * sRGB の色（0〜1）を光にし、現像で白へ収めた曲線を逆にたどって、元の光に戻す
+ */
+export function rawHighlightExpand(rgb: Rgb, range: HighlightRange): Rgb {
+  const lin = rgb.map((v) => srgbToLinear(clamp01(v))) as Rgb;
+  const { knee, headroom } = range;
+  const m = Math.max(...lin);
+  if (m <= knee) return lin;
+  const s = 1 - knee;
+  const w = (headroom - knee) / s;
+  const u = clamp01((m - knee) / s);
+  const t = ((w * w) / 2) * (Math.sqrt((1 - u) * (1 - u) + (4 * u) / (w * w)) - (1 - u));
+  return lin.map((v) => (v * (knee + s * t)) / m) as Rgb;
+}
+
+/** シェーダーの RAW の道の toColor と同じ計算（アルファは 1 とする）。光を現像と同じ曲線で収めて、sRGB の色にする */
+export function rawHighlightToColor(light: Rgb, range: HighlightRange): Rgb {
+  const { knee, headroom } = range;
+  const m = Math.max(...light);
+  let k = 1;
+  if (m > knee) {
+    const s = 1 - knee;
+    const w = (headroom - knee) / s;
+    const t = (Math.min(m, headroom) - knee) / s;
+    k = (knee + (s * t * (1 + t / (w * w))) / (1 + t)) / m;
+  }
+  return light.map((v) => linearToSrgb(clamp01(v * k))) as Rgb;
 }
 
 /** シェーダーの bokehWeight と同じ計算。behind は、その点がピントより奥か */

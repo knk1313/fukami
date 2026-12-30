@@ -1,3 +1,5 @@
+import { baseLut, type BaseLutId } from "./base";
+import { sampleLut } from "./sample";
 import type { Lut3D, Rgb } from "./types";
 
 /** 色の片寄せ（スプリットトーン）。暗部か明部に、色相 hue の色を amount だけ足す */
@@ -56,6 +58,8 @@ export const neutralColorBands: ColorBands = {
  * 計算は src/lut/builder.ts の applyLook の順に行う。
  */
 export interface LookParams {
+  /** 色の元にするフィルムの表。最初の段（露出より前）で当てる。省くか null で、当てない */
+  base?: BaseLutId | null;
   /** 露出（段）。-2〜2 */
   exposure: number;
   /** 色温度。-1（青寄り）〜1（黄色寄り） */
@@ -101,6 +105,7 @@ export interface LookParams {
 }
 
 export const neutralLook: LookParams = {
+  base: null,
   exposure: 0,
   temperature: 0,
   tint: 0,
@@ -335,6 +340,7 @@ function applyRolloff(c: Rgb, amount: number): Vec3 {
 
 /** buildLut のループで格子点ごとに変わらない値を、あらかじめ計算しておく */
 interface PreparedLook {
+  base: Lut3D | null;
   gainR: number;
   gainG: number;
   gainB: number;
@@ -358,6 +364,8 @@ function prepareLook(params: LookParams): PreparedLook {
   const gain = 2 ** params.exposure;
   const bands = params.colorBands ?? neutralColorBands;
   return {
+    // 知らない名前は、当てない
+    base: params.base === "portra400" ? baseLut(params.base) : null,
     gainR: gain * (1 + 0.12 * params.temperature),
     gainG: gain * (1 - 0.06 * params.tint),
     gainB: gain * (1 - 0.12 * params.temperature),
@@ -379,6 +387,9 @@ function prepareLook(params: LookParams): PreparedLook {
 }
 
 function applyPreparedLook(p: PreparedLook, rIn: number, gIn: number, bIn: number): [number, number, number] {
+  // 0. フィルムの色の表（あれば、その結果を入力にする）
+  if (p.base !== null) [rIn, gIn, bIn] = sampleLut(p.base, [rIn, gIn, bIn]);
+
   // 1. 露出と色温度・色かぶり（線形の光の量にかける）
   const lr = toLinear(rIn) * p.gainR;
   const lg = toLinear(gIn) * p.gainG;

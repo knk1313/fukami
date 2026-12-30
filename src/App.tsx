@@ -51,13 +51,17 @@ export default function App() {
   }, []);
 
   // 写真の読み込み（RAWの現像、深度の取り出し）を待たずに、仕上げる画面を開く。重い処理は裏で続け、終わったら写真を差し込む
-  function open({ placeholderUri, load, lookId: look, notice }: OpenPhoto) {
+  function open({ placeholderUri, load, lookId: look, notice, lateNotice }: OpenPhoto) {
     openCount.current += 1;
     const id = openCount.current;
     shownId.current = id;
     setLookId(look);
     setOpened({ id, placeholderUri, photo: null, loadError: null, notice });
     const update = (patch: Partial<Opened>) => setOpened((o) => (o && o.id === id ? { ...o, ...patch } : o));
+    // 後から決まったお知らせは、この写真を開いている仕上げる画面に差し込む。もう閉じていれば、撮る画面が自分で出す
+    lateNotice?.then((late) => {
+      if (late && shownId.current === id) update({ notice: late });
+    });
     load.then(
       (photo) => {
         update({ photo });

@@ -27,6 +27,7 @@ export function useLookImages(photo: LoadedPhoto | null): LookImagesState {
   const uri = photo?.uri ?? null;
   const depthMap = photo?.depth;
   const depthUri = depthMap?.uri ?? null;
+  const highlight = photo?.highlight ?? null;
 
   useEffect(() => {
     if (uri === null) return;
@@ -97,6 +98,6 @@ export function useLookImages(photo: LoadedPhoto | null): LookImagesState {
     const depth = depthReady ? (depthState?.image ?? null) : null;
     const center = depth ? readDepthAt(depth, base.photo, base.photo.width() / 2, base.photo.height() / 2) : null;
     const centerDepth = center === null ? null : depthUnit(center, depthScale);
-    return { status: "ready", images: { photo: base.photo, proxy: base.proxy, soft: base.soft, depth, depthScale }, centerDepth };
-  }, [uri, base, depthState, depthUri, depthScale, shownPlain]);
+    return { status: "ready", images: { photo: base.photo, proxy: base.proxy, soft: base.soft, depth, depthScale, highlight }, centerDepth };
+  }, [uri, base, depthState, depthUri, depthScale, shownPlain, highlight]);
 }
