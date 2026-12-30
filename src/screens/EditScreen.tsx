@@ -175,11 +175,10 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   useEffect(() => {
     if (loadError) show({ tone: "danger", title: loadError });
   }, [loadError, show]);
-  // 開いたときのお知らせは、最初の1回だけ出す
+  // お知らせは、開いたときと、後から届いたとき（RAWを保存できなかったときなど）に、1回ずつ出す
   useEffect(() => {
     if (notice) show(notice);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [notice, show]);
 
   // 「フィルターの強さ」は、切り出し以外の効果もまとめて弱める
   const uniforms: LookUniforms = {

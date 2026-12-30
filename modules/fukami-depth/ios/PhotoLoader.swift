@@ -89,6 +89,13 @@ enum PhotoLoader {
       "height": developed.height,
       "fromRaw": true,
     ]
+    // 白より明るい光を収めたときは、ぼけを集める前に元の光へ戻せるように、曲線の値を渡す
+    if let headroom = developed.headroom {
+      result["highlight"] = [
+        "knee": Double(RawDeveloper.Settings.highlightKnee),
+        "headroom": Double(headroom),
+      ]
+    }
     // 深度は普通の写真から取る。普通の写真になければ、RAWに付いていないかも見る。
     // 深度が壊れていても、RAWの写真だけで仕上げられるようにする
     for url in [processedURL, rawURL] {

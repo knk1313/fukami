@@ -115,8 +115,8 @@ describe("lookShader", () => {
     expect(values.slice(10, 14)).toEqual([0, 0, 0, 0]);
     expect(values[14]).toBeCloseTo(4000 * GRAIN_SIZE_RATIO, 6);
     expect(values.slice(15, 18)).toEqual([2000, 1500, 2500]);
-    expect(values.slice(18)).toEqual([0, 0, 0, MAX_SAMPLES]);
-    expect(values).toHaveLength(22);
+    expect(values.slice(18)).toEqual([0, 0, 0, MAX_SAMPLES, 1, 1]);
+    expect(values).toHaveLength(24);
   });
 
   it("3:2の切り出しでは、写真の向きに合わせて、真ん中から切る", () => {
@@ -238,7 +238,7 @@ describe("effectUniforms", () => {
       },
       { width: 4000, height: 3000, longSide: 4000, depthScale: { scale: 1, offset: 0 } },
     );
-    expect(values.slice(18)).toEqual([0.7, 0.5, 0.6, MAX_SAMPLES]);
+    expect(values.slice(18)).toEqual([0.7, 0.5, 0.6, MAX_SAMPLES, 1, 1]);
   });
 });
 

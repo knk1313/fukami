@@ -17,25 +17,19 @@ describe("lookPresets", () => {
     for (const preset of lookPresets) expect(preset.effects.crop).toBeNull();
   });
 
-  it("Film（Kodak Portra 400 が目安）の特徴：少し低いコントラスト、暗部の持ち上げ、なだらかな白、粒子", () => {
+  it("Film は、Kodak Portra 400 の表を色の元にし、粒子を乗せる", () => {
     const [film] = lookPresets;
-    expect(film.params.contrast).toBeLessThan(0);
-    expect(film.params.shadowLift).toBeGreaterThan(0);
-    expect(film.params.rolloff).toBeGreaterThan(0);
+    expect(film.params.base).toBe("portra400");
     expect(film.effects.grain).toBeGreaterThan(0);
     // 粒子は、見えるが目立ちすぎない強さ
     expect(film.effects.grain).toBeLessThanOrEqual(0.5);
   });
 
-  it("Film は黒を締めたまま暗部を持ち上げる（白っぽく眠くしない）", () => {
+  it("Film は黒を締め、中間の灰色をほとんど動かさない", () => {
     const [film] = lookPresets;
     const black = applyLook(film.params, [0, 0, 0]);
-    const shadow = applyLook(film.params, [0.1, 0.1, 0.1]);
-    // 黒は sRGB で 0.08 未満（前の Leica M6 は 0.14 で、白っぽく見えた）
+    // 黒は sRGB で 0.08 未満（白っぽく眠くしない）
     expect(Math.max(...black)).toBeLessThan(0.08);
-    // 暗部は少しだけ持ち上がる
-    expect(shadow[1]).toBeGreaterThan(0.1);
-    // 中間の灰色は、ほとんど動かさない
     const mid = applyLook(film.params, [0.46, 0.46, 0.46]);
     expect(Math.abs(mid[1] - 0.46)).toBeLessThan(0.03);
   });

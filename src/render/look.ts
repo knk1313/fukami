@@ -20,6 +20,7 @@ import {
   SOFT_SIGMA_RATIO,
   type CropRect,
   type DepthScale,
+  type HighlightRange,
   type LookUniforms,
 } from "./lookShader";
 
@@ -52,6 +53,8 @@ export interface LookImages {
   depth: SkImage | null;
   /** 深度の画像の値を、ピントの計算に使う単位に直す式 */
   depthScale: DepthScale;
+  /** RAWの現像で、白より明るい光を収めたときの値。収めていない写真では null */
+  highlight: HighlightRange | null;
 }
 
 function disposeAll(...items: ({ dispose(): void } | null | undefined)[]): void {
@@ -157,7 +160,7 @@ export function drawLook(
   uniforms: LookUniforms,
   options?: { screenScale?: number; rect?: CropRect; samples?: number },
 ): void {
-  const { photo, soft, depth, depthScale } = images;
+  const { photo, soft, depth, depthScale, highlight } = images;
   const w = photo.width();
   const h = photo.height();
   const clamp = TileMode.Clamp;
@@ -184,7 +187,7 @@ export function drawLook(
   const lutShader = lut.makeShaderOptions(clamp, clamp, linear, noMip);
 
   const shader = lookEffect().makeShaderWithChildren(
-    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { width: w, height: h, longSide: Math.max(w, h), depthScale, samples: options?.samples }),
+    lookUniforms({ ...uniforms, hasDepth: uniforms.hasDepth && depth !== null }, { width: w, height: h, longSide: Math.max(w, h), depthScale, samples: options?.samples, highlight }),
     [photoShader, softShader, depthShader, lutShader],
   );
   const paint = Skia.Paint();

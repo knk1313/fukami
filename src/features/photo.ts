@@ -74,6 +74,18 @@ export async function saveJpegToLibrary(bytes: Uint8Array): Promise<void> {
   }
 }
 
+/**
+ * 撮ったRAW（DNG）を、そのまま写真のライブラリに保存する。撮った1枚を、仕上げて保存しなくても残すため（docs/raw.md）。
+ * 現像（loadRawPhotoAsync）はRAWのファイルを消すので、現像を始める前に呼び、終わるのを待つ
+ */
+export async function saveRawToLibrary(rawUri: string): Promise<void> {
+  const permission = await requestPermissionsAsync(true);
+  if (!permission.granted) {
+    throw new Error("Saving to Photos isn’t allowed. Turn it on in the Settings app.");
+  }
+  await Asset.create(rawUri);
+}
+
 /** 深度を浮動小数のまま読む。行優先・左上からの視差（docs/depth.md） */
 export async function readDepthFloatsAsync(depth: DepthMap): Promise<Float32Array> {
   const buffer = await new File(depth.floatUri).arrayBuffer();

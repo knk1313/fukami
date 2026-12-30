@@ -25,7 +25,7 @@ import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/
 import { editLookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
 import { cropRatio, lookPresets } from "../lut";
-import { latestPhotoUriAsync, pickPhotoUri } from "../features/photo";
+import { latestPhotoUriAsync, pickPhotoUri, saveRawToLibrary } from "../features/photo";
 import { useStageTheme } from "../theme/stage";
 
 /** 仕上げる画面を開くのに渡すもの。読み込み（load）を待たずに渡し、仕上げる画面で待つ */
@@ -38,6 +38,8 @@ export interface OpenPhoto {
   lookId?: string;
   /** 仕上げる画面を開いたときに出すお知らせ（RAWで撮れなかったときなど） */
   notice?: ToastMessage;
+  /** 開いた後で決まるお知らせ（RAWを保存できなかったときなど）。出すものがなければ undefined で終わる */
+  lateNotice?: Promise<ToastMessage | undefined>;
 }
 
 export interface CaptureScreenProps {
@@ -168,6 +170,11 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
   const { toast, show, hide } = useToast();
   // RAWで撮れなかったときの、最後に知らせた理由（以後は普通の写真で撮る）。同じ理由を、撮るたびに知らせないため
   const rawSkipped = useRef<string | null>(null);
+  // 今、撮る画面が前に出ているか（仕上げる画面が閉じているか）。後から届く知らせを、どちらの画面で出すかを決める
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
   // 長押しで、ピントと露出を固定しているか（docs/capture.md）
   const [status, setStatus] = useState<CameraStatusEvent | null>(null);
   // ファインダーに当てる写り。選ぶまでは null で、何も当てない（docs/capture.md）
@@ -271,10 +278,26 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
       const shot = await cameraRef.current?.takePictureAsync();
       if (!shot) return null;
       // RAWで撮れたときは、RAWを現像した写真を元にし、普通の写真からは深度だけを取る（docs/raw.md）
-      const loaded = shot.rawUri ? FukamiDepth.loadRawPhotoAsync(shot.rawUri, shot.uri) : FukamiDepth.loadPhotoAsync(shot.uri);
+      // RAWは、仕上げて保存するかどうかに関わらず、撮った時点で写真のライブラリに残す。現像がRAWのファイルを消すので、保存を待ってから現像する。
+      // 保存できなくても、撮った1枚は仕上げられるように、知らせるだけで続ける。知らせは、上に重なる仕上げる画面で出す（lateNotice）
+      const rawUri = shot.rawUri;
+      const rawSaved = rawUri
+        ? saveRawToLibrary(rawUri).then(
+            () => undefined,
+            (e: unknown): ToastMessage => ({ tone: "danger", title: "Couldn’t save the RAW to Photos", detail: e instanceof Error ? e.message : String(e) }),
+          )
+        : undefined;
+      // 保存の結果が出る前に仕上げる画面を閉じていたら、ここ（撮る画面）で知らせる
+      rawSaved?.then((late) => {
+        if (late && activeRef.current) show(late);
+      });
+      const loaded = rawUri && rawSaved ? rawSaved.then(() => FukamiDepth.loadRawPhotoAsync(rawUri, shot.uri)) : FukamiDepth.loadPhotoAsync(shot.uri);
       // 4:3 でない縦横比は、読み込んだ写真と深度を、真ん中から切る（撮った時の縦横比を、撮る前に決めておく）
       const ratio = aspectRatio(aspect);
-      const load = needsCrop(aspect) ? loaded.then((photo) => FukamiDepth.cropPhotoAsync(photo, ratio)) : loaded;
+      // 切っても、RAWのハイライトの範囲（docs/raw.md）は変わらないので、引き継ぐ
+      const load = needsCrop(aspect)
+        ? loaded.then((photo) => FukamiDepth.cropPhotoAsync(photo, ratio).then((cropped) => (photo.highlight ? { ...cropped, highlight: photo.highlight } : cropped)))
+        : loaded;
       if (__DEV__) {
         // 実機で、どの深度をどの大きさで使えたかを確かめるため（docs/depth.md）
         load.then((loaded) => console.log("[fukami] depth", loaded.depth ?? "なし"), () => {});
@@ -290,7 +313,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
             }
           : undefined;
       rawSkipped.current = skipped;
-      return { placeholderUri: shot.uri, load, notice };
+      return { placeholderUri: shot.uri, load, notice, lateNotice: rawSaved };
     });
 
   const cameraBlocked = !hasCamera || camera.status !== "ready";
