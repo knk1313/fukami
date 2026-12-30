@@ -61,6 +61,9 @@ export interface CapturedPhoto {
   hasDepth: boolean;
   /** 一緒に撮ったRAW（DNG）。RAWで撮れなかったときはない */
   rawUri?: string;
+  /** 普通の写真の、向きを直した大きさ。読めなかったときはない */
+  width?: number;
+  height?: number;
   /** RAWで撮れるカメラなのに、RAWを受け付けない組み合わせ（深度と一緒など）で、普通の写真だけで撮った */
   rawSkipped: boolean;
   /** rawSkipped のときの、端末が返した理由（実機で確かめるため） */
@@ -94,6 +97,17 @@ export interface CameraReadyEvent {
   flashModes: FlashMode[];
 }
 
+/** ファインダーに出ている映像の形。カメラを開いたときと、端末の向きが変わったときに届く */
+export interface CameraFrameEvent {
+  /** 画面で見える向きの、幅 ÷ 高さ */
+  ratio: number;
+  /**
+   * 画面の向きから見て、端末が傾いている分（右回りの度。0、90、180、270）。
+   * 画面が端末と一緒に回れば0。画面の向きをロックしているときに、アイコンだけを回すのに使う
+   */
+  tilt: number;
+}
+
 /** カメラの向き */
 export type CameraPosition = "back" | "front";
 
@@ -107,6 +121,7 @@ export interface CameraErrorEvent {
 export interface DepthCameraViewProps {
   style?: StyleProp<ViewStyle>;
   onCameraReady?: (event: { nativeEvent: CameraReadyEvent }) => void;
+  onCameraFrame?: (event: { nativeEvent: CameraFrameEvent }) => void;
   onCameraError?: (event: { nativeEvent: CameraErrorEvent }) => void;
   /**
    * false の間は、カメラを止める（画面の部品は残す）。省くと true。

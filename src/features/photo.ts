@@ -75,15 +75,31 @@ export async function saveJpegToLibrary(bytes: Uint8Array): Promise<void> {
 }
 
 /**
- * 撮ったRAW（DNG）を、そのまま写真のライブラリに保存する。撮った1枚を、仕上げて保存しなくても残すため（docs/raw.md）。
- * 現像（loadRawPhotoAsync）はRAWのファイルを消すので、現像を始める前に呼び、終わるのを待つ
+ * 撮った写真のファイル（RAWか、普通の写真）を、そのまま写真のライブラリに保存する。撮った1枚を、仕上げて保存しなくても残すため（docs/capture.md）。
+ * 読み込みや片付けがファイルを消すことがあるので、呼ぶ側で、消える前に終わるのを待つ
  */
-export async function saveRawToLibrary(rawUri: string): Promise<void> {
+export async function saveCaptureToLibrary(uri: string): Promise<void> {
   const permission = await requestPermissionsAsync(true);
   if (!permission.granted) {
     throw new Error("Saving to Photos isn’t allowed. Turn it on in the Settings app.");
   }
-  await Asset.create(rawUri);
+  await Asset.create(uri);
+}
+
+/** 終わっていない保存。片付けが、保存中のファイルを消さないように待つ */
+const pendingSaves = new Set<Promise<unknown>>();
+
+/** 撮った写真の保存を覚えておく。task が失敗しても、そのまま返す */
+export function trackSave<T>(task: Promise<T>): Promise<T> {
+  pendingSaves.add(task);
+  const done = () => pendingSaves.delete(task);
+  task.then(done, done);
+  return task;
+}
+
+/** 今ある保存がすべて終わる（失敗を含む）のを待つ */
+export async function settlePendingSaves(): Promise<void> {
+  await Promise.allSettled([...pendingSaves]);
 }
 
 /** 深度を浮動小数のまま読む。行優先・左上からの視差（docs/depth.md） */

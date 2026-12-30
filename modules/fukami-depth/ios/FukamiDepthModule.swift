@@ -20,9 +20,16 @@ public class FukamiDepthModule: Module {
       return try PhotoLoader.loadRaw(rawURL: rawUri, processedURL: processedUri, into: try FukamiFiles.directory())
     }
 
-    // 読み込んだ写真（loadPhotoAsync などが返したもの）を、縦横比 ratio（長い辺 ÷ 短い辺）に真ん中から切る。深度も同じ範囲で切る
+    // 読み込んだ写真（loadPhotoAsync などが返したもの）を、縦横比 ratio（幅 ÷ 高さ）に真ん中から切る。深度も同じ範囲で切る
     AsyncFunction("cropPhotoAsync") { (photo: [String: Any], ratio: Double) -> [String: Any] in
       return try PhotoCropper.crop(photo, ratio: ratio, into: try FukamiFiles.directory())
+    }
+
+    // 撮った写真のファイルを、撮影の情報と深度を残したまま切った写しを作る。写真のライブラリに残すのに使う
+    AsyncFunction("cropCaptureAsync") { (uri: URL, ratio: Double) -> String in
+      let output = try FukamiFiles.newFile("jpg")
+      try CaptureCropper.crop(uri, ratio: ratio, to: output)
+      return output.absoluteString
     }
 
     // キャッシュに残った写真と深度のファイルを消す。keep（今開いている写真の uri）と、呼んだ後に書いたファイルは残す
@@ -46,7 +53,7 @@ public class FukamiDepthModule: Module {
     }
 
     View(FukamiDepthCameraView.self) {
-      Events("onCameraReady", "onCameraError", "onCameraStatus")
+      Events("onCameraReady", "onCameraError", "onCameraStatus", "onCameraFrame")
 
       // false の間は、カメラを止める（ビューは残す）。撮る画面が、仕上げる画面の裏に隠れている間に使う
       Prop("active") { (view: FukamiDepthCameraView, value: Bool?) in
@@ -82,6 +89,11 @@ public class FukamiDepthModule: Module {
       AsyncFunction("takePictureAsync") { (view: FukamiDepthCameraView, promise: Promise) in
         view.takePicture(promise: promise)
       }
+    }
+
+    // 折りたたみの iPhone の折り目を知らせる。JS が名前なしで呼ぶのは最初の View なので、カメラの後に置く
+    View(FukamiFoldView.self) {
+      Events("onFoldChange")
     }
   }
 }

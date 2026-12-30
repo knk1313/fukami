@@ -86,6 +86,10 @@ function ToastCard({ toast, onHide }: { toast: ToastMessage; onHide: () => void 
       <View
         accessibilityRole="alert"
         style={{
+          // 横の画面で、端から端まで伸びないようにする
+          width: "100%",
+          maxWidth: 480,
+          alignSelf: "center",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 12,

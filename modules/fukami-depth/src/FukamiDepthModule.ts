@@ -14,10 +14,12 @@ declare class FukamiDepthModule extends NativeModule<Record<string, never>> {
    */
   loadRawPhotoAsync(rawUri: string, processedUri: string): Promise<LoadedPhoto>;
   /**
-   * 読み込んだ写真を、長い辺 ÷ 短い辺が ratio になるように真ん中から切る。深度も同じ範囲で切る。iOS だけにある。
+   * 読み込んだ写真を、幅 ÷ 高さが ratio になるように真ん中から切る。深度も同じ範囲で切る。iOS だけにある。
    * 元のファイルは消す
    */
   cropPhotoAsync(photo: LoadedPhoto, ratio: number): Promise<LoadedPhoto>;
+  /** 撮った写真のファイルを、撮影の情報と深度を残したまま、幅 ÷ 高さが ratio になるように真ん中から切った写しを作り、その場所を返す。iOS だけにある */
+  cropCaptureAsync(uri: string, ratio: number): Promise<string>;
   /**
    * キャッシュに残った写真と深度のファイルを消す。keep に挙げた uri と、呼んだ後に作ったファイルは残す。iOS だけにある
    */
