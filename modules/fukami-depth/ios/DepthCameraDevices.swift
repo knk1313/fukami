@@ -32,8 +32,18 @@ enum DepthCameraDevices {
     return nil
   }
 
-  /** 前面のカメラ。深度の取れる TrueDepth を先に、なければ深度なしの広角 */
-  static func bestFrontCamera() -> Choice? {
+  /**
+   前面のカメラ。深度の取れる TrueDepth を先に、なければ深度なしの広角。
+   折りたたみの機種には、内側の画面用と外側の画面用の2台があり、使っている画面の側を選ぶ
+   */
+  static func bestFrontCamera(unfolded: Bool) -> Choice? {
+    if #available(iOS 27.1, *) {
+      let type: AVCaptureDevice.DeviceType = unfolded ? .builtInInnerUltraWideCamera : .builtInOuterUltraWideCamera
+      let folding = AVCaptureDevice.DiscoverySession(deviceTypes: [type], mediaType: .video, position: .front)
+      if let device = folding.devices.first {
+        return Choice(device: device, supportsDepth: hasDepthFormat(device))
+      }
+    }
     let session = AVCaptureDevice.DiscoverySession(
       deviceTypes: [.builtInTrueDepthCamera, .builtInWideAngleCamera],
       mediaType: .video,

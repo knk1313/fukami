@@ -3,7 +3,7 @@
     "name": "fukami",
     "slug": "fukami",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -34,7 +34,7 @@
         "expo-media-library",
         {
           "photosPermission": "Used to pick photos with depth and finish them. Photos never leave your device.",
-          "savePhotosPermission": "Used to save your RAW captures and finished photos as new photos. Your originals are never changed.",
+          "savePhotosPermission": "Used to save your captures and finished photos as new photos. Your originals are never changed.",
           "granularPermissions": ["photo"]
         }
       ],

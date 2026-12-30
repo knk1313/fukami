@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 enum PhotoCropper {
   static func crop(_ photo: [String: Any], ratio: Double, into directory: URL) throws -> [String: Any] {
     guard
-      ratio.isFinite && ratio >= 1,
+      ratio.isFinite && ratio > 0,
       let uriString = photo["uri"] as? String, let photoURL = URL(string: uriString),
       let width = (photo["width"] as? NSNumber)?.intValue, let height = (photo["height"] as? NSNumber)?.intValue,
       width > 0, height > 0
@@ -58,15 +58,10 @@ enum PhotoCropper {
     return result
   }
 
-  /** src/render/lookShader.ts の cropRect と同じ切り方。長い辺 ÷ 短い辺が ratio になるように、真ん中から切る */
+  /** 幅 ÷ 高さが ratio になるように、真ん中から最大の大きさで切る */
   static func cropRect(width: Int, height: Int, ratio: Double) -> (x: Int, y: Int, width: Int, height: Int) {
-    let landscape = width >= height
-    let long = landscape ? width : height
-    let short = landscape ? height : width
-    let cropShort = min(short, Int((Double(long) / ratio).rounded()))
-    let cropLong = min(long, Int((Double(cropShort) * ratio).rounded()))
-    let w = landscape ? cropLong : cropShort
-    let h = landscape ? cropShort : cropLong
+    let w = min(width, Int((Double(height) * ratio).rounded()))
+    let h = min(height, Int((Double(w) / ratio).rounded()))
     return (Int((Double(width - w) / 2).rounded()), Int((Double(height - h) / 2).rounded()), w, h)
   }
 

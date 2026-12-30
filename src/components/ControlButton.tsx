@@ -5,6 +5,7 @@ import { ActivityIndicator, Animated, Image, PixelRatio, Pressable, Text, View }
 import { springConfig } from "../features/motion";
 import { useStageTheme } from "../theme/stage";
 import { Icon, type IconName } from "./Icon";
+import { Upright } from "./Upright";
 
 export interface ControlButtonProps {
   /** 読み上げの名前（日本語） */
@@ -117,14 +118,18 @@ export function ControlButton({ accessibilityLabel, label, icon, thumbnailUri, s
           ) : thumbnailUri ? (
             <Image source={{ uri: thumbnailUri }} accessibilityIgnoresInvertColors style={{ width: "100%", height: "100%" }} resizeMode="cover" />
           ) : icon ? (
-            <Icon name={icon} color={ink} />
+            <Upright>
+              <Icon name={icon} color={ink} />
+            </Upright>
           ) : (
-            <Text
-              numberOfLines={1}
-              style={{ color: ink, fontSize: theme.control.labelSize, fontWeight: theme.fontWeight.semibold, fontVariant: ["tabular-nums"] }}
-            >
-              {label}
-            </Text>
+            <Upright>
+              <Text
+                numberOfLines={1}
+                style={{ color: ink, fontSize: theme.control.labelSize, fontWeight: theme.fontWeight.semibold, fontVariant: ["tabular-nums"] }}
+              >
+                {label}
+              </Text>
+            </Upright>
           )}
         </View>
       </Animated.View>

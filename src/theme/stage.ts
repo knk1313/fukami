@@ -90,6 +90,8 @@ export interface StageTheme {
     /** 右上の小さな文字の行の高さと、上の列・下の列の高さ。2つの画面で同じにする */
     statusHeight: number;
     rowHeight: number;
+    /** 横の画面で、写真の右に置く操作の列の幅の下限。ボタン4つの列が収まる幅。広げるとファインダーが小さくなる */
+    sideWidth: number;
     /** 札（Capsule）の内側の余白 */
     capsulePadding: { horizontal: number; vertical: number };
     /** シャッターの外の輪と内の輪の間 */
@@ -155,6 +157,7 @@ const STAGE_THEME: StageTheme = {
     transparent: "rgba(0,0,0,0)",
     statusHeight: 28,
     rowHeight: 52,
+    sideWidth: 208,
     capsulePadding: { horizontal: 10, vertical: 5 },
     shutterGap: 3,
     fanGap: 16,

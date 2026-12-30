@@ -1,8 +1,9 @@
 import AVFoundation
 import ExpoModulesCore
+import ImageIO
 
 /**
- 深度つきで撮るカメラの画面。背面と前面のカメラを切り替えられ、縦向きで撮る（docs/capture.md）。
+ 深度つきで撮るカメラの画面。背面と前面のカメラを切り替えられ、端末を持つ向きで撮る（docs/capture.md）。
  撮った写真のJPEGには、深度（取れるカメラなら）が埋め込まれる。埋め込みは8ビットに縮められることがあるので、
  浮動小数の深度を写真の隣にも残す（DepthSidecar）。取り出すのは PhotoLoader の仕事。
  RAWで撮れるカメラでは、RAW（DNG）と普通の写真（JPEG）を1回で一緒に撮る。写真の元はRAWにし、普通の写真は深度を取るためだけに使う（docs/raw.md）
@@ -12,6 +13,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   let onCameraError = EventDispatcher()
   /** 長押しでピントと露出を固定しているか。触って合わせたときと、カメラを立ち上げ直したときに知らせる */
   let onCameraStatus = EventDispatcher()
+  /** ファインダーの映像の比と、端末の傾き。JS が、撮れる写真と同じ形の枠を作るのに使う */
+  let onCameraFrame = EventDispatcher()
 
   private let session = AVCaptureSession()
   private let sessionQueue = DispatchQueue(label: "fukami.depth-camera")
@@ -23,13 +26,18 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var rotationCoordinator: AnyObject?
   private var previewRotationObservation: NSKeyValueObservation?
   private var captureRotationObservation: NSKeyValueObservation?
+  /** 今の角度と、その角度を出したカメラ。main の上で触る（sessionQueue 用の写しは下にある） */
+  private var rotationDevice: AVCaptureDevice?
+  private var previewAngle: CGFloat = 90
+  private var captureAngle: CGFloat = 90
+  private var frameSent = false
   // 以下は sessionQueue の上だけで触る
   /** startSession を一度でも呼んだか。権限の確認前に setPosition から設定を始めないため */
   private var started = false
   /** 画面に出ていてカメラを動かすべき状態か */
   private var shouldRun = false
   private var configured = false
-  /** iOS 17+ で RotationCoordinator が決めた角度。接続し直すときや撮影時に使う */
+  /** 画面と端末の向きから決めた角度（main の previewAngle・captureAngle の写し）。接続し直すときや撮影時に使う */
   private var previewRotationAngle: CGFloat = 90
   private var captureRotationAngle: CGFloat = 90
   private var depthEnabled = false
@@ -45,6 +53,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
   private var viewfinderConnected = false
   /** つないでいるカメラの入力。切り替えるときに外す */
   private var input: AVCaptureDeviceInput?
+  /** 折りたたみの機種を開いているか（半開きを含む）。前面のカメラを選ぶのに使う */
+  private var unfolded = false
+  /** 開閉の後で、前面のカメラをまだつなぎ直していないか */
+  private var frontCameraStale = false
   /** 使うカメラの向き。JS の facing で変わる */
   private var position: AVCaptureDevice.Position = .back
   /** 表示の倍率（1× が広角）。JS の zoom で変わる */
@@ -92,6 +104,19 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     previewLayer.videoGravity = .resizeAspectFill
     layer.addSublayer(previewLayer)
     addSubview(viewfinder.view)
+    if #unavailable(iOS 17.0) {
+      // 横向きのまま180度回すと、大きさが変わらず layoutSubviews が呼ばれないので、端末の向きの知らせでも合わせる
+      UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(deviceOrientationChanged), name: UIDevice.orientationDidChangeNotification, object: nil)
+    }
+    if #available(iOS 27.1, *) {
+      addInteraction(
+        UIHingeInteraction { [weak self] _, update in
+          guard let status = update.hinge?.status, status != .unknown else { return }
+          self?.setUnfolded(status != .closed)
+        })
+    }
   }
 
   override func layoutSubviews() {
@@ -103,6 +128,9 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     previewLayer.frame = bounds
     CATransaction.commit()
     viewfinder.view.frame = bounds
+    if #unavailable(iOS 17.0) {
+      applyInterfaceOrientation()
+    }
   }
 
   /// 撮る画面が、仕上げる画面の裏に隠れている間は false。ビューを作り直さずに、カメラだけを止め、戻ったらすぐ動かす
@@ -182,7 +210,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
    */
   private func configure() -> Bool {
     let front = position == .front
-    guard let choice = front ? DepthCameraDevices.bestFrontCamera() : DepthCameraDevices.bestBackCamera() else {
+    guard let choice = front ? DepthCameraDevices.bestFrontCamera(unfolded: unfolded) : DepthCameraDevices.bestBackCamera() else {
       emitError(front ? "The front camera wasn’t found" : "The back camera wasn’t found")
       return false
     }
@@ -266,6 +294,26 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       self?.onCameraReady(event)
     }
     return true
+  }
+
+  /** 開閉が変わったら、前面のカメラを、使っている画面の側へつなぎ直す。背面のカメラは同じものを使い続ける */
+  private func setUnfolded(_ value: Bool) {
+    sessionQueue.async { [weak self] in
+      guard let self, value != self.unfolded else { return }
+      self.unfolded = value
+      self.frontCameraStale = self.started && self.position == .front
+      self.refreshFrontCamera()
+    }
+  }
+
+  /** sessionQueue の上で呼ぶ。開閉で変わった前面のカメラをつなぎ直す。撮っている途中なら、撮り終えたときにもう一度呼ばれる */
+  private func refreshFrontCamera() {
+    guard frontCameraStale, pending.isEmpty else { return }
+    frontCameraStale = false
+    guard position == .front else { return }
+    if configure(), shouldRun, !session.isRunning {
+      session.startRunning()
+    }
   }
 
   /** 使うカメラの向き（"back" か "front"）。変わったら、カメラをつなぎ直す */
@@ -527,7 +575,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
         return
       }
       if let connection = self.photoOutput.connection(with: .video) {
-        self.applyCaptureRotation(to: connection)
+        Self.rotate(connection, to: self.captureRotationAngle)
       }
 
       if let raw = self.raw, self.rawFailure == nil {
@@ -663,6 +711,7 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     let id = resolvedSettings.uniqueID
     sessionQueue.async { [weak self] in
       guard let self, let capture = self.pending.removeValue(forKey: id) else { return }
+      defer { self.refreshFrontCamera() }
       if let failure = error?.localizedDescription ?? capture.failure {
         NSLog("[fukami] capture failed (usedRaw=%d): %@", capture.usedRaw, failure)
         capture.removeFiles()
@@ -689,6 +738,10 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
       if let reason = capture.rawSkipped {
         result["rawSkippedReason"] = reason
       }
+      if let size = Self.uprightSize(processedURL) {
+        result["width"] = size.width
+        result["height"] = size.height
+      }
       if let rawURL = capture.rawURL {
         result["rawUri"] = rawURL.absoluteString
       }
@@ -711,7 +764,8 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
 
   /**
    main の上で呼ぶ。カメラごとのセンサーの向き（iPhone 17 の前面カメラなど）に合わせて、
-   プレビュー・LUT のファインダー・撮影の回転角度を RotationCoordinator に追従させる
+   プレビュー・LUT のファインダー・撮影の回転角度を RotationCoordinator に追従させる。
+   プレビューの角度は画面の向きに、撮影の角度は端末の持ち方に従うので、画面の向きをロックしていても、横に持てば横の写真になる
    */
   private func setupRotation(for device: AVCaptureDevice) {
     previewRotationObservation?.invalidate()
@@ -719,87 +773,129 @@ class FukamiDepthCameraView: ExpoView, AVCapturePhotoCaptureDelegate {
     captureRotationObservation?.invalidate()
     captureRotationObservation = nil
     rotationCoordinator = nil
+    rotationDevice = device
     if #available(iOS 17.0, *) {
       let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
       rotationCoordinator = coordinator
-      applyPreviewAngle(coordinator.videoRotationAngleForHorizonLevelPreview)
-      applyCaptureAngle(coordinator.videoRotationAngleForHorizonLevelCapture)
+      applyAngles(
+        preview: coordinator.videoRotationAngleForHorizonLevelPreview,
+        capture: coordinator.videoRotationAngleForHorizonLevelCapture)
       previewRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) {
         [weak self] _, change in
         guard let angle = change.newValue else { return }
         DispatchQueue.main.async {
-          self?.applyPreviewAngle(angle)
+          self?.applyAngles(preview: angle)
         }
       }
       captureRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) {
         [weak self] _, change in
         guard let angle = change.newValue else { return }
         DispatchQueue.main.async {
-          self?.applyCaptureAngle(angle)
+          self?.applyAngles(capture: angle)
         }
       }
     } else {
-      if let connection = previewLayer.connection, connection.isVideoOrientationSupported {
-        connection.videoOrientation = .portrait
+      applyInterfaceOrientation()
+    }
+  }
+
+  /** 画面の向きは端末の向きより少し遅れて変わるので、回り終えるころに読む */
+  @objc private func deviceOrientationChanged() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      self?.applyInterfaceOrientation()
+    }
+  }
+
+  /** main の上で呼ぶ。iOS 16 では RotationCoordinator がないので、画面の向きから角度を決める */
+  private func applyInterfaceOrientation() {
+    guard let device = rotationDevice else { return }
+    let front = device.position == .front
+    let angle: CGFloat
+    switch window?.windowScene?.interfaceOrientation {
+    case .landscapeRight: angle = front ? 180 : 0
+    case .landscapeLeft: angle = front ? 0 : 180
+    case .portraitUpsideDown: angle = 270
+    default: angle = 90
+    }
+    guard angle != previewAngle || angle != captureAngle || !frameSent else { return }
+    applyAngles(preview: angle, capture: angle)
+  }
+
+  /** main の上で呼ぶ。渡した角度を、プレビュー、LUT のファインダー、撮影に当て、映像の形を JS に知らせる */
+  private func applyAngles(preview: CGFloat? = nil, capture: CGFloat? = nil) {
+    if let preview {
+      previewAngle = preview
+      if let connection = previewLayer.connection {
+        Self.rotate(connection, to: preview)
       }
-      sessionQueue.async { [weak self] in
-        guard let self else { return }
+    }
+    if let capture {
+      captureAngle = capture
+    }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      if let preview {
+        self.previewRotationAngle = preview
         if self.viewfinderConnected, let connection = self.viewfinder.output.connection(with: .video) {
-          self.applyPreviewRotation(to: connection)
+          Self.rotate(connection, to: preview)
         }
+      }
+      if let capture {
+        self.captureRotationAngle = capture
         if let connection = self.photoOutput.connection(with: .video) {
-          self.applyCaptureRotation(to: connection)
+          Self.rotate(connection, to: capture)
         }
       }
     }
+    emitFrame()
   }
 
-  /** main の上で呼ぶ。プレビューと LUT ファインダーに回転角度を当てる */
-  @available(iOS 17.0, *)
-  private func applyPreviewAngle(_ angle: CGFloat) {
-    if let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(angle) {
-      connection.videoRotationAngle = angle
-    }
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.previewRotationAngle = angle
-      if self.viewfinderConnected, let connection = self.viewfinder.output.connection(with: .video) {
-        self.applyPreviewRotation(to: connection)
-      }
-    }
+  /** main の上で呼ぶ。ファインダーの映像の比と、画面の向きから見た端末の傾きを知らせる */
+  private func emitFrame() {
+    guard let device = rotationDevice else { return }
+    let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+    guard size.width > 0, size.height > 0 else { return }
+    let sensorRatio = Double(size.width) / Double(size.height)
+    let sideways = Int(previewAngle.rounded()) % 180 != 0
+    // 前面のカメラは画面の側を向くので、端末を回したときに角度の増える向きが、背面と逆になる
+    let diff = Int((captureAngle - previewAngle).rounded()) * (device.position == .front ? 1 : -1)
+    frameSent = true
+    // 調べるための記録。折りたたみの機種での、画面と映像の向きの関係を確かめる（docs/capture.md）
+    NSLog(
+      "[fukami] frame sensor=%dx%d preview=%.0f capture=%.0f window=%.0fx%.0f",
+      size.width, size.height, previewAngle, captureAngle, window?.bounds.width ?? 0, window?.bounds.height ?? 0)
+    onCameraFrame([
+      "ratio": sideways ? 1 / sensorRatio : sensorRatio,
+      "tilt": ((diff % 360) + 360) % 360,
+    ])
   }
 
-  /** main の上で呼ぶ。撮影の接続に回転角度を当てる */
-  @available(iOS 17.0, *)
-  private func applyCaptureAngle(_ angle: CGFloat) {
-    sessionQueue.async { [weak self] in
-      guard let self else { return }
-      self.captureRotationAngle = angle
-      if let connection = self.photoOutput.connection(with: .video) {
-        self.applyCaptureRotation(to: connection)
-      }
-    }
-  }
-
-  /** sessionQueue の上で呼ぶ */
-  private func applyPreviewRotation(to connection: AVCaptureConnection) {
+  /** 接続に回転の角度を当てる。受け付けない角度なら何もしない */
+  private static func rotate(_ connection: AVCaptureConnection, to angle: CGFloat) {
     if #available(iOS 17.0, *) {
-      if connection.isVideoRotationAngleSupported(previewRotationAngle) {
-        connection.videoRotationAngle = previewRotationAngle
+      if connection.isVideoRotationAngleSupported(angle) {
+        connection.videoRotationAngle = angle
       }
     } else if connection.isVideoOrientationSupported {
-      connection.videoOrientation = .portrait
+      let front = connection.inputPorts.first?.sourceDevicePosition == .front
+      switch angle {
+      case 0: connection.videoOrientation = front ? .landscapeLeft : .landscapeRight
+      case 180: connection.videoOrientation = front ? .landscapeRight : .landscapeLeft
+      case 270: connection.videoOrientation = .portraitUpsideDown
+      default: connection.videoOrientation = .portrait
+      }
     }
   }
 
-  /** sessionQueue の上で呼ぶ */
-  private func applyCaptureRotation(to connection: AVCaptureConnection) {
-    if #available(iOS 17.0, *) {
-      if connection.isVideoRotationAngleSupported(captureRotationAngle) {
-        connection.videoRotationAngle = captureRotationAngle
-      }
-    } else if connection.isVideoOrientationSupported {
-      connection.videoOrientation = .portrait
-    }
+  /** 書き出した写真の、向きを直した大きさ */
+  private static func uprightSize(_ url: URL) -> (width: Int, height: Int)? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+      let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+    else { return nil }
+    // EXIF の向き 5〜8 は、縦横が入れ替わる
+    let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+    return orientation >= 5 ? (height, width) : (width, height)
   }
 }

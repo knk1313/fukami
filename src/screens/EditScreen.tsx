@@ -1,7 +1,6 @@
 import { Canvas, Image as SkiaImage, type SkImage } from "@shopify/react-native-skia";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Animated, Image, type LayoutChangeEvent, PixelRatio, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Animated, Image, type LayoutChangeEvent, PixelRatio, StyleSheet, Text, View } from "react-native";
 
 import type { DepthMap, LoadedPhoto, MonoDepthModelStatus } from "../../modules/fukami-depth";
 import { Button } from "../components/Button";
@@ -24,6 +23,8 @@ import { buildLutCached, lookPresets, lookRanges, lutToTexture, neutralEffects, 
 import { makeLutImage, makePreviewImage, readDepthAt, renderToJpeg } from "../render/look";
 import { depthUnit, effectUniforms, FAST_SAMPLES, MAX_SAMPLES, type LookUniforms } from "../render/lookShader";
 import { useStageTheme } from "../theme/stage";
+import { useStageLayout } from "../theme/useStageLayout";
+import { fitInside } from "../features/captureAspect";
 
 const LUT_SIZE = 33;
 /** 色のスライダーを動かしている間のLUTの格子の数。作る計算が33の約7分の1で済む。止まったら LUT_SIZE で作り直す */
@@ -90,6 +91,8 @@ export interface EditScreenProps {
   photo: LoadedPhoto | null;
   /** 読み込みが終わるまで、写真の代わりに見せる絵 */
   placeholderUri?: string;
+  /** その絵のうち、仕上がる写真に残る範囲の、幅 ÷ 高さ。省くと絵の全体 */
+  placeholderRatio?: number;
   /** 読み込みに失敗したときの理由 */
   loadError?: string | null;
   /** 開いたときに出すお知らせ */
@@ -103,7 +106,7 @@ export interface EditScreenProps {
  * 写真に深度のぼけと色の変換を当て、保存する画面。
  * 上に戻ると保存、真ん中に写真、下に「フィルター」「背景ぼかし」「色と明るさ」を切り替える面を置く
  */
-export function EditScreen({ photo, placeholderUri, loadError: photoError, notice, initialLookId, onBack }: EditScreenProps) {
+export function EditScreen({ photo, placeholderUri, placeholderRatio, loadError: photoError, notice, initialLookId, onBack }: EditScreenProps) {
   const theme = useStageTheme();
   // 深度のない写真に、写真から推定した深度（docs/mono-depth.md）。どの写真の深度かを一緒に持つ
   const [estimated, setEstimated] = useState<{ uri: string; depth: DepthMap } | null>(null);
@@ -114,7 +117,7 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   const [modelStatus, setModelStatus] = useState<MonoDepthModelStatus>(() => monoDepthModelStatus());
   const [estimating, setEstimating] = useState<"download" | "estimate" | null>(null);
   const state = useLookImages(current);
-  const { width: windowWidth } = useWindowDimensions();
+  const layout = useStageLayout();
   // 撮る画面で選んだ写りを最初の値にする。何も選んでいなかったときは「None」（フィルターなし）で始める
   const initialLook = useMemo(() => presetStateFor(initialLookId ?? NO_LOOK_ID) ?? presetStateFor(NO_LOOK_ID)!, [initialLookId]);
   const [presetId, setPresetId] = useState<string>(initialLook.presetId);
@@ -145,7 +148,6 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   const gesture = usePreviewGesture({ width: view.width, height: view.height, onTap: (x, y) => onTapPhoto(x, y) });
   const [saving, setSaving] = useState(false);
   const { toast, show, hide } = useToast();
-  const insets = useSafeAreaInsets();
 
   const images = state.status === "ready" ? state.images : null;
   const hasDepth = images?.depth != null;
@@ -260,6 +262,8 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
     // 同じ大きさなら、プレビューを描き直さないように、値を変えない
     if (width === view.width && height === view.height) return;
     gesture.reset();
+    // 輪は前の大きさでの位置なので消す（選んだピントは残る）
+    setFocusPoint(null);
     setView({ width, height });
   }
 
@@ -390,22 +394,21 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
   // 深度のない写真では、ぼかしの項目を押せなくし、スライダーの代わりに深度を推定する操作を出す
   const depthBlocked = Boolean(param.needsDepth && !hasDepth);
   const custom = presetId === CUSTOM_ID;
+  const panelRow = <OptionRow items={panels} value={panel} onChange={choosePanel} accessibilityLabel="仕上げの種類" />;
 
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={[styles.fill, { backgroundColor: theme.stage.background }]}>
+    <View style={[layout.root, { backgroundColor: theme.stage.background }]}>
       {/* 右上の小さな文字：フィルターの名前。自分で値を変えたら「Custom」 */}
-      <View style={[styles.status, { height: theme.control.statusHeight, paddingHorizontal: theme.spacing.l }]}>
+      <View style={layout.status}>
         <Text style={{ color: theme.control.muted, fontSize: theme.control.statusSize, fontWeight: theme.fontWeight.semibold }}>
           {custom ? "Custom" : lookName(presetId)}
         </Text>
       </View>
 
-      {/* 写真。撮る画面のファインダーと同じ位置と大きさ（3:4 の枠）に、余白を付けて収める */}
+      {/* 写真。撮る画面のファインダーと同じ位置と大きさの枠に、余白を付けて収める */}
       <View
         style={{
-          marginHorizontal: theme.viewfinder.inset,
-          height: ((windowWidth - theme.viewfinder.inset * 2) * 4) / 3,
-          flexShrink: 1,
+          ...layout.slot,
           overflow: "hidden",
           borderRadius: theme.viewfinder.radius,
           backgroundColor: theme.control.surface,
@@ -472,7 +475,12 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
         {/* 読み込みが終わるまでは、先に届いた絵を見せる。仕上がった写真が出たら、上から薄くして消す */}
         {placeholderUri && placeholder.shown ? (
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, { opacity: placeholder.opacity }]}>
-            <Image source={{ uri: placeholderUri }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityIgnoresInvertColors />
+            {placeholderRatio ? (
+              // 残る範囲の枠を置き、絵の真ん中で埋める。はみ出す分が、切り落とされる所に当たる
+              <Image source={{ uri: placeholderUri }} style={placeholderRect(view, placeholderRatio)} resizeMode="cover" accessibilityIgnoresInvertColors />
+            ) : (
+              <Image source={{ uri: placeholderUri }} style={StyleSheet.absoluteFill} resizeMode="contain" accessibilityIgnoresInvertColors />
+            )}
             {!preview && !loadError ? <Spinner /> : null}
           </Animated.View>
         ) : null}
@@ -493,95 +501,106 @@ export function EditScreen({ photo, placeholderUri, loadError: photoError, notic
         ) : null}
       </View>
 
-      {/* 上の列：撮り直す、面の切り替え、保存する */}
-      <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: theme.spacing.l, gap: theme.spacing.s }]}>
-        <ControlButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
-        <OptionRow items={panels} value={panel} onChange={choosePanel} accessibilityLabel="仕上げの種類" />
-        <ControlButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
-      </View>
+      <View style={layout.controls}>
+        {/* 上の列：撮り直す、面の切り替え、保存する。幅の狭い横の画面では、面の切り替えを次の行に分ける */}
+        <View style={[styles.contextRow, { minHeight: theme.control.rowHeight, marginTop: theme.spacing.l, paddingHorizontal: layout.sidePadding, gap: theme.spacing.s }]}>
+          <ControlButton icon="back" accessibilityLabel="撮り直す" onPress={onBack} disabled={saving} />
+          {layout.landscape ? null : panelRow}
+          <ControlButton icon="check" accessibilityLabel="保存する" onPress={save} disabled={!images} pending={saving} />
+        </View>
+        {layout.landscape ? <View style={[styles.optionRow, { height: theme.control.rowHeight, marginTop: theme.spacing.s }]}>{panelRow}</View> : null}
 
-      {/* 下の列：フィルターの札か、調整する項目 */}
-      <View style={[styles.optionRow, { height: theme.control.rowHeight, marginTop: theme.spacing.s }]}>
-        <Reveal visible={panel === "look"} style={[StyleSheet.absoluteFill, styles.center]}>
-          <OptionRow
-            items={editLookChips.map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: theme.control.rings[c.kind] }))}
-            value={custom ? null : presetId}
-            onChange={choosePreset}
-            accessibilityLabel="フィルター"
-          />
-        </Reveal>
-        <Reveal visible={panel === "lens"} style={[StyleSheet.absoluteFill, styles.center]}>
-          <OptionRow
-            items={lensParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
-            value={paramOf.lens}
-            onChange={(v) => chooseParam({ lens: v })}
-            accessibilityLabel="レンズの項目"
-          />
-        </Reveal>
-        <Reveal visible={panel === "adjust"} style={[StyleSheet.absoluteFill, styles.center]}>
-          <OptionRow
-            items={adjustParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
-            value={paramOf.adjust}
-            onChange={(v) => chooseParam({ adjust: v })}
-            accessibilityLabel="調整の項目"
-            scroll={adjustParams.length > 6}
-          />
-        </Reveal>
-      </View>
+        {/* 下の列：フィルターの札か、調整する項目 */}
+        <View style={[styles.optionRow, { height: theme.control.rowHeight, marginTop: theme.spacing.s }]}>
+          <Reveal visible={panel === "look"} style={[StyleSheet.absoluteFill, styles.center]}>
+            <OptionRow
+              items={editLookChips.map((c) => ({ value: c.id, label: c.short, accessibilityLabel: c.name, ring: theme.control.rings[c.kind] }))}
+              value={custom ? null : presetId}
+              onChange={choosePreset}
+              accessibilityLabel="フィルター"
+            />
+          </Reveal>
+          <Reveal visible={panel === "lens"} style={[StyleSheet.absoluteFill, styles.center]}>
+            <OptionRow
+              items={lensParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
+              value={paramOf.lens}
+              onChange={(v) => chooseParam({ lens: v })}
+              accessibilityLabel="レンズの項目"
+            />
+          </Reveal>
+          <Reveal visible={panel === "adjust"} style={[StyleSheet.absoluteFill, styles.center]}>
+            <OptionRow
+              items={adjustParams.map((p) => ({ value: p.value, icon: p.icon, accessibilityLabel: p.accessibilityLabel, disabled: Boolean(p.needsDepth && !hasDepth) }))}
+              value={paramOf.adjust}
+              onChange={(v) => chooseParam({ adjust: v })}
+              accessibilityLabel="調整の項目"
+              scroll={adjustParams.length > 6}
+            />
+          </Reveal>
+        </View>
 
-      {/* いちばん下：選んだ項目のスライダー。撮る画面のシャッターの列と同じ場所 */}
-      <View
-        style={[
-          styles.bottom,
-          {
-            // 撮る画面のシャッターの列と同じ高さを必ず取る。低い画面では写真の側が縮み、2つの画面で写真の大きさがそろう
-            minHeight: theme.shutterSize + Math.max(theme.spacing.m, insets.bottom) * 2,
-            paddingHorizontal: theme.spacing.ll + theme.spacing.s,
-            paddingBottom: Math.max(theme.spacing.m, insets.bottom),
-          },
-        ]}
-      >
-        {depthBlocked ? (
-          <View style={{ gap: theme.spacing.s, alignItems: "center" }}>
-            <Text style={{ color: theme.control.muted, fontSize: theme.control.labelSize, textAlign: "center" }}>
-              {modelStatus === "unsupported"
-                ? "Blur isn’t available for this photo"
-                : modelStatus === "missing"
-                  ? "This photo has no depth. The first estimate downloads a model (about 50 MB)."
-                  : "This photo has no depth"}
-            </Text>
-            {modelStatus !== "unsupported" ? (
-              <Button
-                onPress={estimateDepth}
-                disabled={!images || saving}
-                pending={estimating !== null}
-                pendingLabel={estimating === "download" ? "Downloading model" : "Estimating"}
-              >
-                {modelStatus === "missing" ? "Download and estimate depth" : "Estimate depth"}
-              </Button>
-            ) : null}
-          </View>
-        ) : (
-          <Slider
-            key={param.value}
-            label={param.label}
-            accessibilityLabel={param.accessibilityLabel}
-            value={param.get()}
-            min={param.min}
-            max={param.max}
-            step={param.step}
-            origin={param.origin}
-            unit={param.unit}
-            format={param.format}
-            disabled={!images || (panel === "look" && presetId === NO_LOOK_ID)}
-            onChange={param.set}
-            onDragChange={setDragging}
-          />
-        )}
+        {/* いちばん下：選んだ項目のスライダー。撮る画面のシャッターの列と同じ場所 */}
+        <View
+          style={[
+            styles.bottom,
+            layout.landscape
+              ? { minHeight: theme.shutterSize + theme.spacing.m * 2, paddingHorizontal: layout.sidePadding }
+              : {
+                  flex: 1,
+                  // 撮る画面のシャッターの列と同じ高さを必ず取る。低い画面では写真の側が縮み、2つの画面で写真の大きさがそろう
+                  minHeight: layout.bottomHeight,
+                  paddingHorizontal: theme.spacing.ll + theme.spacing.s,
+                  paddingBottom: Math.max(theme.spacing.m, layout.bottomInset),
+                },
+          ]}
+        >
+          {depthBlocked ? (
+            <View style={{ gap: theme.spacing.s, alignItems: "center" }}>
+              <Text style={{ color: theme.control.muted, fontSize: theme.control.labelSize, textAlign: "center" }}>
+                {modelStatus === "unsupported"
+                  ? "Blur isn’t available for this photo"
+                  : modelStatus === "missing"
+                    ? "This photo has no depth. The first estimate downloads a model (about 50 MB)."
+                    : "This photo has no depth"}
+              </Text>
+              {modelStatus !== "unsupported" ? (
+                <Button
+                  onPress={estimateDepth}
+                  disabled={!images || saving}
+                  pending={estimating !== null}
+                  pendingLabel={estimating === "download" ? "Downloading model" : "Estimating"}
+                >
+                  {modelStatus === "missing" ? "Download and estimate depth" : "Estimate depth"}
+                </Button>
+              ) : null}
+            </View>
+          ) : (
+            <Slider
+              key={param.value}
+              label={param.label}
+              accessibilityLabel={param.accessibilityLabel}
+              value={param.get()}
+              min={param.min}
+              max={param.max}
+              step={param.step}
+              origin={param.origin}
+              unit={param.unit}
+              format={param.format}
+              disabled={!images || (panel === "look" && presetId === NO_LOOK_ID)}
+              onChange={param.set}
+              onDragChange={setDragging}
+            />
+          )}
+        </View>
       </View>
       <ToastView toast={toast} onHide={hide} />
-    </SafeAreaView>
+    </View>
   );
+}
+
+/** 写真の枠の中で、比が ratio の絵を置く所 */
+function placeholderRect(view: { width: number; height: number }, ratio: number) {
+  return { position: "absolute" as const, ...fitInside({ left: 0, top: 0, ...view }, ratio) };
 }
 
 /** ピントを合わせた所に出す輪の直径 */
@@ -605,8 +624,7 @@ function useFadeOut(ready: boolean) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { alignItems: "center", justifyContent: "center" },
-  status: { alignItems: "flex-end", justifyContent: "center" },
   contextRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   optionRow: { justifyContent: "center" },
-  bottom: { flex: 1, justifyContent: "center" },
+  bottom: { justifyContent: "center" },
 });
