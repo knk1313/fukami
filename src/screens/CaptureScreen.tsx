@@ -21,7 +21,7 @@ import { Spinner } from "../components/Spinner";
 import { type ToastMessage, ToastView, useToast } from "../components/Toast";
 import { TiltProvider, Upright } from "../components/Upright";
 import type { IconName } from "../components/Icon";
-import { aspectRatio, type CaptureAspect, cropCentered, fitInside, isInRect, nextZoom, pointInBox, resolveFlash, shotCropRatio, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
+import { aspectRatio, type CaptureAspect, cropCentered, fitInside, isInRect, nextZoom, pointAfterZoom, pointInBox, resolveFlash, shotCropRatio, type TimerOption, timerSeconds, zoomLabel } from "../features/captureAspect";
 import { type GuideId, GUIDES, guideFromChoice, NO_GUIDE_ID } from "../features/composition";
 import { editLookChips } from "../features/lookChoices";
 import { NO_LOOK_ID, lookName, viewfinderLut, warmViewfinderLuts } from "../features/viewfinderLook";
@@ -245,6 +245,8 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
 
   const locked = status?.locked ?? false;
   const shotRect = viewfinderRect(box, layout.landscape, aspect, lookId);
+  // 映している枠を、枠の左上から測ったもの。触った所（lastFocus）の座標に使う
+  const frameRect = { ...shotRect, left: 0, top: 0 };
   const canFocus = camera.status === "ready" && camera.pointOfInterest;
   // 最後に合わせた所。ロックのボタンは、ここで固定し、外す
   const lastFocus = useRef<{ x: number; y: number } | null>(null);
@@ -262,10 +264,20 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
     focusAtPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, lock);
   }
 
-  // ロックのボタン：固定していなければ、最後に合わせた所（なければ映している枠の真ん中）で固定する。固定していれば外す。
+  // 倍率を変える。映像の中の被写体の位置も変わるので、輪と、最後に合わせた所を、同じ被写体の所へ動かす
+  function changeZoom() {
+    const next = nextZoom(zoom, zoomOptions);
+    const scale = next / zoom;
+    setZoom(next);
+    setFocusMark((mark) => mark && { ...mark, ...pointAfterZoom(shotRect, mark, scale) });
+    if (lastFocus.current) lastFocus.current = pointAfterZoom(frameRect, lastFocus.current, scale);
+  }
+
+  // ロックのボタン：固定していなければ、最後に合わせた所（まだないか、拡大して枠の外に出ていれば、映している枠の真ん中）で固定する。固定していれば外す。
   // 座標は、触ったときと同じく、映している枠（切り出すフィルターでは、箱より小さい）の左上から測る
   function toggleLock() {
-    const p = lastFocus.current ?? { x: shotRect.width / 2, y: shotRect.height / 2 };
+    const last = lastFocus.current;
+    const p = last && isInRect(frameRect, last) ? last : { x: frameRect.width / 2, y: frameRect.height / 2 };
     focusAtPoint(p.x, p.y, !locked);
   }
 
@@ -600,7 +612,7 @@ export function CaptureScreen({ active, initialLookId, onOpen }: CaptureScreenPr
                 <ControlButton
                   label={zoomLabel(zoom)}
                   accessibilityLabel="ズーム"
-                  onPress={() => setZoom((z) => nextZoom(z, zoomOptions))}
+                  onPress={changeZoom}
                   disabled={cameraBlocked || zoomOptions.length < 2}
                 />
                 <ControlButton
