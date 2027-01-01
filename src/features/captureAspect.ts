@@ -71,6 +71,13 @@ export function pointInBox(rect: Rect, x: number, y: number): { x: number; y: nu
   return { x: rect.left + x, y: rect.top + y };
 }
 
+/** ズームの倍率を scale 倍に変えたときに、枠（rect）の中の点 p にあった被写体が移る所。映像は枠の真ん中を中心に大きくなる */
+export function pointAfterZoom(rect: Rect, p: { x: number; y: number }, scale: number): { x: number; y: number } {
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  return { x: cx + (p.x - cx) * scale, y: cy + (p.y - cy) * scale };
+}
+
 /** 箱の左上から測った点が、映している枠（rect）の中にあるか */
 export function isInRect(rect: Rect, p: { x: number; y: number }): boolean {
   return p.x >= rect.left && p.y >= rect.top && p.x <= rect.left + rect.width && p.y <= rect.top + rect.height;

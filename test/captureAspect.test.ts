@@ -1,4 +1,4 @@
-import { aspectRatio, cropCentered, fitInside, iconAngle, isInRect, nextZoom, pointInBox, resolveFlash, shotCropRatio, timerSeconds, zoomLabel } from "../src/features/captureAspect";
+import { aspectRatio, cropCentered, fitInside, iconAngle, isInRect, nextZoom, pointAfterZoom, pointInBox, resolveFlash, shotCropRatio, timerSeconds, zoomLabel } from "../src/features/captureAspect";
 import { cropRect } from "../src/render/lookShader";
 
 describe("撮る縦横比", () => {
@@ -102,5 +102,16 @@ describe("固定した所の輪", () => {
     expect(isInRect(square, { x: 100, y: 61 })).toBe(true);
     expect(isInRect(square, { x: 100, y: 428 })).toBe(false);
     expect(isInRect(box, { x: 100, y: 60 })).toBe(true);
+  });
+
+  it("倍率を変えると、同じ被写体が映る所へ移り、戻すと元の所に戻る", () => {
+    // 箱の真ん中は (183, 244)。2× では、真ん中からの距離が2倍になる
+    expect(pointAfterZoom(box, { x: 183, y: 244 }, 2)).toEqual({ x: 183, y: 244 });
+    expect(pointAfterZoom(box, { x: 133, y: 200 }, 2)).toEqual({ x: 83, y: 156 });
+    expect(pointAfterZoom(box, { x: 83, y: 156 }, 0.5)).toEqual({ x: 133, y: 200 });
+  });
+
+  it("拡大して枠の外に出た被写体は、枠の外と判断する", () => {
+    expect(isInRect(box, pointAfterZoom(box, { x: 60, y: 100 }, 2))).toBe(false);
   });
 });
